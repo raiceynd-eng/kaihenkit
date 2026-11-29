@@ -1,4 +1,4 @@
-// マテリアル・MatCap：アバターのマテリアルを一覧して、MatCap の差し替え・設定の一括コピー・改変用コピーをする
+// マテリアル：アバターのマテリアルを一覧して、テクスチャの差し替え・MatCap・設定の一括コピー・改変用コピーをする
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
@@ -9,9 +9,9 @@ using UnityEngine;
 
 namespace KaihenKit.MaterialTool
 {
-    public class MaterialWindow : EditorWindow
+    public partial class MaterialWindow : EditorWindow
     {
-        static readonly string[] TabNames = { "🎨 MatCap", "📋 設定の一括コピー", "🗂 一覧・改変用コピー" };
+        static readonly string[] TabNames = { "🖼 テクスチャ差し替え", "🎨 MatCap", "📋 設定の一括コピー", "🗂 一覧・改変用コピー" };
 
         class MatRow
         {
@@ -38,7 +38,7 @@ namespace KaihenKit.MaterialTool
         string _propFilter = "";
         readonly HashSet<string> _props = new HashSet<string>();
 
-        [MenuItem(KitUtil.MenuRoot + "マテリアル・MatCap", priority = 40)]
+        [MenuItem(KitUtil.MenuRoot + "マテリアル・テクスチャ", priority = 40)]
         static void Open()
         {
             var w = GetWindow<MaterialWindow>();
@@ -150,8 +150,9 @@ namespace KaihenKit.MaterialTool
                     DrawMaterialList();
                 using (new EditorGUILayout.VerticalScope())
                 {
-                    if (_tab == 0) DrawMatcap();
-                    else if (_tab == 1) DrawCopy();
+                    if (_tab == 0) DrawTextureSwap();
+                    else if (_tab == 1) DrawMatcap();
+                    else if (_tab == 2) DrawCopy();
                     else DrawDuplicate();
                 }
             }
@@ -392,7 +393,7 @@ namespace KaihenKit.MaterialTool
             EditorGUILayout.EndScrollView();
         }
 
-        void Duplicate(List<MatRow> sel, string folder)
+        int Duplicate(List<MatRow> sel, string folder, bool notify = true)
         {
             KitUtil.EnsureFolder(folder);
             int n = 0;
@@ -416,7 +417,8 @@ namespace KaihenKit.MaterialTool
             }
             AssetDatabase.SaveAssets();
             Scan();
-            ShowNotification(new GUIContent(n + " 個をコピーして差し替えました"));
+            if (notify) ShowNotification(new GUIContent(n + " 個をコピーして差し替えました"));
+            return n;
         }
     }
 }

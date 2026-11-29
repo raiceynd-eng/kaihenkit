@@ -421,6 +421,10 @@ namespace KaihenKit.Outfit
             foreach (var g in candidates)
             {
                 if (rootIsAvatar && body != null && g == body.gameObject) continue;
+                // パーツ組み合わせなどで EditorOnly にした物（アップロードされない物）は出さない
+                bool eo = false;
+                for (var t = g.transform; t != null && !eo; t = t.parent) eo = t.CompareTag("EditorOnly");
+                if (eo) continue;
                 parts.Add(new Part { go = g, label = g.name });
             }
         }

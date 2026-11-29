@@ -1,9 +1,9 @@
 {
-    "name": "KaihenKit.TryOn.Editor",
+    "name": "KaihenKit.Parts.Editor",
     "rootNamespace": "",
     "references": [
         "KaihenKit.Core.Editor",
-        "KaihenKit.Catalog.Editor",
+        "KaihenKit.Parts.Runtime",
         "nadena.dev.modular-avatar.core",
         "nadena.dev.modular-avatar.core.editor"
     ],

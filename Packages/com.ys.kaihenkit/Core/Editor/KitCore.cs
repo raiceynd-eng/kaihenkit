@@ -200,9 +200,9 @@ namespace KaihenKit.Core
         static readonly ToolInfo[] Tools =
         {
             new ToolInfo { name = "アセットカタログ", desc = "入れた商品をサムネで探す・BOOTH連携・未導入・クレジット出力", menu = KitUtil.MenuRoot + "アセットカタログ" },
-            new ToolInfo { name = "試着室", desc = "カタログの商品を、今のアバター用のPrefabを探して着せてみる", menu = KitUtil.MenuRoot + "試着室" },
+            new ToolInfo { name = "パーツ組み合わせ", desc = "衣装ごとに使うパーツだけ残して組み合わせる（A の上着＋B のスカートなど）。骨は追従する分だけ残す・元に戻せる", menu = KitUtil.MenuRoot + "パーツ組み合わせ" },
             new ToolInfo { name = "衣装セットアップ", desc = "トグル・体型ラジアル・シェイプキー同期・貫通対策・コーデ・アイコン", menu = KitUtil.MenuRoot + "衣装セットアップ" },
-            new ToolInfo { name = "マテリアル・MatCap", desc = "アバターのマテリアル一覧、MatCapやテクスチャの差し替え・一括コピー", menu = KitUtil.MenuRoot + "マテリアル・MatCap" },
+            new ToolInfo { name = "マテリアル", desc = "マテリアルのテクスチャを別のマテリアルへ差し替え（シェーダー違いもOK）、MatCap、設定の一括コピー", menu = KitUtil.MenuRoot + "マテリアル・テクスチャ" },
             new ToolInfo { name = "体型・位置調整", desc = "ボーンの拡大縮小（MA Scale Adjuster）、髪などの位置調整、プリセット", menu = KitUtil.MenuRoot + "体型・位置調整" },
             new ToolInfo { name = "表情ワークベンチ", desc = "スライダーで表情を作って保存、強さ違い・左右反転、サムネ一覧", menu = KitUtil.MenuRoot + "表情ワークベンチ" },
             new ToolInfo { name = "メニュープレビュー", desc = "ゲーム内メニューの完成形を確認、bit残量、いらない項目を非破壊で隠す・ギミックごと外す", menu = KitUtil.MenuRoot + "メニュープレビュー" },

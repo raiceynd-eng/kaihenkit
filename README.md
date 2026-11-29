@@ -2,7 +2,7 @@
 
 VRChat アバター改変用のツール集です（Unity 2022.3 / VRChat SDK Avatars / Modular Avatar）。
 
-アセットカタログ（BOOTH Library Manager 連携）、試着室、衣装セットアップ、マテリアル・MatCap、体型・位置調整、表情ワークベンチ、メニュープレビュー（非破壊で隠す）、負荷チェック、バウンズ・明るさ統一、Hierarchy の EO・表示ボタン、最近のインポートの色分け。
+アセットカタログ（BOOTH Library Manager 連携）、衣装セットアップ、マテリアル・MatCap、体型・位置調整、表情ワークベンチ、メニュープレビュー（非破壊で隠す）、負荷チェック、バウンズ・明るさ統一、Hierarchy の EO・表示ボタン、最近のインポートの色分け。
 
 ## VCC への追加（最初の1回だけ）
 
