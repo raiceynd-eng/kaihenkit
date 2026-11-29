@@ -147,9 +147,7 @@ namespace KaihenKit.Expression
                 AnimationMode.BeginSampling();
                 AnimationMode.SampleAnimationClip(_avatar, clip, 0f);
                 AnimationMode.EndSampling();
-                var renderers = _avatar.GetComponentsInChildren<Renderer>(false);
-                var focus = head.position + _avatar.transform.up * 0.06f;
-                return KitUtil.Capture(renderers, focus, _avatar.transform.forward, 0.5f, 22f, 160, new Color(0.16f, 0.16f, 0.19f, 1f));
+                return IconCapture.CaptureFace(_avatar, 160, new Color(0.16f, 0.16f, 0.19f, 1f));
             }
             finally
             {

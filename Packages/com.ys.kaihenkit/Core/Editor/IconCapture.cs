@@ -44,57 +44,12 @@ namespace KaihenKit.Core
             GameObject lightGo = null;
             try
             {
-                // 1) 撮影用の複製（固めたメッシュ）を作る
                 var verts = new List<Vector3>();
-                foreach (var r in renderers.Where(r => r != null && r.enabled))
-                {
-                    Mesh mesh = null;
-                    Matrix4x4 m;
-                    var smr = r as SkinnedMeshRenderer;
-                    if (smr != null)
-                    {
-                        if (smr.sharedMesh == null) continue;
-                        mesh = new Mesh { name = "KaihenKitIconBake" };
-                        smr.BakeMesh(mesh, true);
-                        meshes.Add(mesh);
-                        m = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
-                    }
-                    else if (r is MeshRenderer)
-                    {
-                        var mf = r.GetComponent<MeshFilter>();
-                        if (mf == null || mf.sharedMesh == null) continue;
-                        mesh = mf.sharedMesh;
-                        m = r.transform.localToWorldMatrix;
-                    }
-                    else continue;
-
-                    var go = new GameObject("KaihenKitIconPart") { hideFlags = HideFlags.HideAndDontSave, layer = Layer };
-                    go.transform.position = m.GetColumn(3);
-                    go.transform.rotation = m.rotation;
-                    go.transform.localScale = m.lossyScale;
-                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                    var mr = go.AddComponent<MeshRenderer>();
-                    mr.sharedMaterials = r.sharedMaterials;
-                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    mr.receiveShadows = false;
-                    mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
-                    mr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
-                    temps.Add(go);
-
-                    var vs = mesh.vertices;
-                    int step = Mathf.Max(1, vs.Length / 20000); // 大きいメッシュは間引いて範囲を測る
-                    for (int i = 0; i < vs.Length; i += step) verts.Add(m.MultiplyPoint3x4(vs[i]));
-                }
+                MakeTemps(renderers, temps, meshes, verts);
                 if (temps.Count == 0 || verts.Count == 0) return null;
 
                 // 2) ライト（このアイコン撮影の層だけを照らす）
-                lightGo = new GameObject("KaihenKitIconLight") { hideFlags = HideFlags.HideAndDontSave };
-                var light = lightGo.AddComponent<Light>();
-                light.type = LightType.Directional;
-                light.intensity = 1.0f;
-                light.color = Color.white;
-                light.shadows = LightShadows.None;
-                light.cullingMask = 1 << Layer;
+                var light = MakeLight(out lightGo);
 
                 // 3) 向きを決める
                 var root = avatarRoot != null ? avatarRoot : temps[0].transform;
@@ -141,6 +96,150 @@ namespace KaihenKit.Core
                 tex.SetPixels(px2);
                 tex.Apply();
                 return tex;
+            }
+            finally
+            {
+                foreach (var g in temps) UnityEngine.Object.DestroyImmediate(g);
+                foreach (var m in meshes) UnityEngine.Object.DestroyImmediate(m);
+                if (lightGo != null) UnityEngine.Object.DestroyImmediate(lightGo);
+            }
+        }
+
+        /// <summary>撮影用に、今のポーズ・シェイプキーで固めた複製を作る（撮影用の層に置く）</summary>
+        static void MakeTemps(IEnumerable<Renderer> renderers, List<GameObject> temps, List<Mesh> meshes, List<Vector3> verts)
+        {
+                foreach (var r in renderers.Where(r => r != null && r.enabled))
+                {
+                    Mesh mesh = null;
+                    Matrix4x4 m;
+                    var smr = r as SkinnedMeshRenderer;
+                    if (smr != null)
+                    {
+                        if (smr.sharedMesh == null) continue;
+                        mesh = new Mesh { name = "KaihenKitIconBake" };
+                        smr.BakeMesh(mesh, true);
+                        meshes.Add(mesh);
+                        m = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
+                    }
+                    else if (r is MeshRenderer)
+                    {
+                        var mf = r.GetComponent<MeshFilter>();
+                        if (mf == null || mf.sharedMesh == null) continue;
+                        mesh = mf.sharedMesh;
+                        m = r.transform.localToWorldMatrix;
+                    }
+                    else continue;
+
+                    var go = new GameObject("KaihenKitIconPart") { hideFlags = HideFlags.HideAndDontSave, layer = Layer };
+                    go.transform.position = m.GetColumn(3);
+                    go.transform.rotation = m.rotation;
+                    go.transform.localScale = m.lossyScale;
+                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    var mr = go.AddComponent<MeshRenderer>();
+                    mr.sharedMaterials = r.sharedMaterials;
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    mr.receiveShadows = false;
+                    mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+                    mr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+                    temps.Add(go);
+
+                    var vs = mesh.vertices;
+                    int step = Mathf.Max(1, vs.Length / 20000); // 大きいメッシュは間引いて範囲を測る
+                    for (int i = 0; i < vs.Length; i += step) verts.Add(m.MultiplyPoint3x4(vs[i]));
+                }
+        }
+
+        static Light MakeLight(out GameObject go)
+        {
+            go = new GameObject("KaihenKitIconLight") { hideFlags = HideFlags.HideAndDontSave };
+            var light = go.AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.intensity = 1.0f;
+            light.color = Color.white;
+            light.shadows = LightShadows.None;
+            light.cullingMask = 1 << Layer;
+            return light;
+        }
+
+        /// <summary>
+        /// 今の顔（AnimationMode などで表情を当てた状態）を正面から撮る。
+        /// 目の位置から顔の範囲を決めて、平行投影・専用ライトで撮るので、暗くなったり髪や体に隠れたりしにくい。
+        /// </summary>
+        public static Texture2D CaptureFace(GameObject avatar, int size, Color background)
+        {
+            var anim = avatar != null ? avatar.GetComponent<Animator>() : null;
+            if (anim == null || !anim.isHuman) return null;
+            var head = anim.GetBoneTransform(HumanBodyBones.Head);
+            if (head == null) return null;
+            var up = avatar.transform.up;
+            var fwd = avatar.transform.forward;
+            var eyeL = anim.GetBoneTransform(HumanBodyBones.LeftEye);
+            var eyeR = anim.GetBoneTransform(HumanBodyBones.RightEye);
+            var neck = anim.GetBoneTransform(HumanBodyBones.Neck);
+            Vector3 center;
+            float half;
+            if (eyeL != null && eyeR != null && Vector3.Distance(eyeL.position, eyeR.position) > 0.005f)
+            {
+                float d = Vector3.Distance(eyeL.position, eyeR.position);
+                center = (eyeL.position + eyeR.position) * 0.5f - up * d * 0.35f;
+                half = d * 2.1f;
+            }
+            else
+            {
+                float len = neck != null ? Mathf.Max(0.05f, Vector3.Distance(head.position, neck.position)) : 0.09f;
+                center = head.position + up * len * 0.9f;
+                half = len * 1.5f;
+            }
+
+            var temps = new List<GameObject>();
+            var meshes = new List<Mesh>();
+            GameObject lightGo = null;
+            try
+            {
+                // 顔のまわりにあるものだけ写す（体の奥や足は入れない）
+                var near = avatar.GetComponentsInChildren<Renderer>(false)
+                    .Where(r => r.enabled && (r is SkinnedMeshRenderer || r is MeshRenderer))
+                    .Where(r => r.bounds.SqrDistance(center) < half * half * 9f).ToList();
+                MakeTemps(near, temps, meshes, new List<Vector3>());
+                if (temps.Count == 0) return null;
+                var light = MakeLight(out lightGo);
+                var rot = Quaternion.LookRotation(-fwd, up);
+                light.transform.rotation = Quaternion.LookRotation(-fwd + rot * new Vector3(0.25f, -0.35f, 0f), up);
+
+                var camGo = new GameObject("KaihenKitFaceCamera") { hideFlags = HideFlags.HideAndDontSave };
+                var cam = camGo.AddComponent<Camera>();
+                var rt = RenderTexture.GetTemporary(size * 2, size * 2, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                var prev = RenderTexture.active;
+                try
+                {
+                    cam.enabled = false;
+                    cam.orthographic = true;
+                    cam.orthographicSize = half;
+                    cam.cullingMask = 1 << Layer;
+                    cam.clearFlags = CameraClearFlags.SolidColor;
+                    cam.backgroundColor = background;
+                    cam.allowHDR = false;
+                    cam.allowMSAA = false;
+                    // 顔の前 0.6m から。手前は前髪より前、奥は後頭部まで
+                    cam.transform.position = center + fwd * 0.6f;
+                    cam.transform.rotation = rot;
+                    cam.nearClipPlane = 0.3f;
+                    cam.farClipPlane = 0.6f + half * 3f;
+                    cam.targetTexture = rt;
+                    var big = Shot(cam, rt, size * 2, background);
+                    var px = Downsample(big, size * 2);
+                    var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                    tex.SetPixels(px);
+                    tex.Apply();
+                    return tex;
+                }
+                finally
+                {
+                    cam.targetTexture = null;
+                    RenderTexture.active = prev;
+                    RenderTexture.ReleaseTemporary(rt);
+                    UnityEngine.Object.DestroyImmediate(camGo);
+                }
             }
             finally
             {

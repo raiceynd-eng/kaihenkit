@@ -452,10 +452,7 @@ namespace KaihenKit.Expression
             try
             {
                 ApplyValues(ReadClip(path));
-                var renderers = _avatar.GetComponentsInChildren<Renderer>(false);
-                var fwd = _avatar.transform.forward;
-                var focus = head.position + _avatar.transform.up * 0.07f;
-                return KitUtil.Capture(renderers, focus, fwd, 0.55f, 24f, 160, new Color(0.18f, 0.18f, 0.2f, 1f));
+                return IconCapture.CaptureFace(_avatar, 160, new Color(0.18f, 0.18f, 0.2f, 1f));
             }
             catch (Exception ex)
             {

@@ -544,10 +544,7 @@ namespace KaihenKit.FaceAnim
                 AnimationMode.BeginSampling();
                 AnimationMode.SampleAnimationClip(avatar, clip, 0f);
                 AnimationMode.EndSampling();
-                var renderers = avatar.GetComponentsInChildren<Renderer>(false);
-                var fwd = avatar.transform.forward;
-                var focus = head.position + avatar.transform.up * 0.06f;
-                return KitUtil.Capture(renderers, focus, fwd, 0.5f, 22f, size, new Color(0.16f, 0.16f, 0.19f, 1f));
+                return IconCapture.CaptureFace(avatar, size, new Color(0.16f, 0.16f, 0.19f, 1f));
             }
             finally
             {
