@@ -20,6 +20,7 @@ namespace KaihenKit.FaceAnim
     {
         public const string PatternParam = "KaihenFace/Pattern";
         public const string SelectParam = "KaihenFace/Select";
+        public const string LeftFirstParam = "KaihenFace/LeftFirst";
         public static readonly string[] GestureNames = { "なし", "Fist（グー）", "Open（パー）", "Point（指さし）", "Peace（チョキ）", "RockNRoll", "Gun（銃）", "ThumbsUp（いいね）" };
         public static readonly string[] GestureShort = { "なし", "Fist", "Open", "Point", "Peace", "Rock", "Gun", "Thumbs" };
 
@@ -165,6 +166,7 @@ namespace KaihenKit.FaceAnim
             c0.AddParameter("GestureRightWeight", AnimatorControllerParameterType.Float);
             c0.AddParameter(PatternParam, AnimatorControllerParameterType.Int);
             c0.AddParameter(SelectParam, AnimatorControllerParameterType.Int);
+            c0.AddParameter(new AnimatorControllerParameter { name = LeftFirstParam, type = AnimatorControllerParameterType.Bool, defaultBool = setup.handPriority == 1 });
 
             BuildLayer(ctx);
             EditorUtility.SetDirty(c0);
@@ -298,17 +300,21 @@ namespace KaihenKit.FaceAnim
                 AnyTo(st, new[] { new Cond(SelectParam, AnimatorConditionMode.Equals, k + 1) });
             }
 
-            string P = s.handPriority == 0 ? "GestureRight" : "GestureLeft";   // 優先する手
-            string S = s.handPriority == 0 ? "GestureLeft" : "GestureRight";
             bool multi = s.patterns.Count > 1;
             bool hasMenu = s.menuFaces.Any(m => m.clip != null);
 
+            // 優先する手：メニューで切り替えるなら、右優先・左優先の両方の遷移を作ってパラメータで分ける
+            var modes = s.priorityMenu ? new[] { 0, 1 } : new[] { s.handPriority };
+            foreach (var mode in modes)
             for (int pi = 0; pi < s.patterns.Count; pi++)
             {
+                string P = mode == 0 ? "GestureRight" : "GestureLeft";   // 優先する手
+                string S = mode == 0 ? "GestureLeft" : "GestureRight";
                 var pat = s.patterns[pi];
                 var baseConds = new List<Cond>();
                 if (multi) baseConds.Add(new Cond(PatternParam, AnimatorConditionMode.Equals, pi));
                 if (hasMenu) baseConds.Add(new Cond(SelectParam, AnimatorConditionMode.Equals, 0));
+                if (s.priorityMenu) baseConds.Add(new Cond(LeftFirstParam, mode == 1 ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot, 0));
 
                 AnimationClip ClipFor(string hand, int g)
                 {
@@ -441,6 +447,12 @@ namespace KaihenKit.FaceAnim
                 {
                     nameOrPrefix = SelectParam, syncType = ParameterSyncType.Int, saved = false, defaultValue = 0, hasExplicitDefaultValue = true,
                 });
+            if (s.priorityMenu)
+                prm.parameters.Add(new ParameterConfig
+                {
+                    nameOrPrefix = LeftFirstParam, syncType = ParameterSyncType.Bool, saved = true,
+                    defaultValue = s.handPriority == 1 ? 1 : 0, hasExplicitDefaultValue = true,
+                });
             EditorUtility.SetDirty(prm);
 
             // メニュー（作り直す）
@@ -448,7 +460,7 @@ namespace KaihenKit.FaceAnim
             if (old != null) Undo.DestroyObjectImmediate(old.gameObject);
             bool needPatternMenu = s.patterns.Count > 1;
             bool needFaceMenu = s.menuFaces.Any(m => m.clip != null);
-            if (!needPatternMenu && !needFaceMenu) return;
+            if (!needPatternMenu && !needFaceMenu && !s.priorityMenu) return;
 
             var top = new GameObject("Menu");
             Undo.RegisterCreatedObjectUndo(top, "表情アニメーター");
@@ -486,9 +498,21 @@ namespace KaihenKit.FaceAnim
                 };
             }
 
+            if (s.priorityMenu)
+            {
+                // ON で左手優先、OFF で右手優先
+                var g = new GameObject("左手を優先");
+                g.transform.SetParent(top.transform, false);
+                var mi = g.AddComponent<ModularAvatarMenuItem>();
+                mi.label = "左手を優先";
+                mi.isSynced = true;
+                mi.isSaved = true;
+                mi.isDefault = s.handPriority == 1;
+                mi.Control = new Ctl { name = "左手を優先", type = Ctl.ControlType.Toggle, value = 1, parameter = new Ctl.Parameter { name = LeftFirstParam } };
+            }
             if (needFaceMenu)
             {
-                var faces = needPatternMenu ? Sub(top.transform, "表情を選ぶ").transform : top.transform;
+                var faces = (needPatternMenu || s.priorityMenu) ? Sub(top.transform, "表情を選ぶ").transform : top.transform;
                 for (int k = 0; k < s.menuFaces.Count; k++)
                     if (s.menuFaces[k].clip != null)
                         Toggle(faces, string.IsNullOrEmpty(s.menuFaces[k].name) ? s.menuFaces[k].clip.name : s.menuFaces[k].name,
@@ -496,7 +520,7 @@ namespace KaihenKit.FaceAnim
             }
             if (needPatternMenu)
             {
-                var pats = needFaceMenu ? Sub(top.transform, "パターン").transform : top.transform;
+                var pats = (needFaceMenu || s.priorityMenu) ? Sub(top.transform, "パターン").transform : top.transform;
                 for (int i = 0; i < s.patterns.Count; i++)
                     Toggle(pats, s.patterns[i].name, PatternParam, i, s.patterns[i].icon, i == 0);
             }

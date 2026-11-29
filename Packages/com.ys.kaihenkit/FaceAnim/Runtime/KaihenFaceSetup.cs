@@ -43,6 +43,7 @@ namespace KaihenKit.FaceAnim
 
         public float transition = 0.1f;
         public int handPriority;          // 0: 右手優先 1: 左手優先
+        public bool priorityMenu;         // ゲーム内のメニューでも優先する手を切り替えられる
         public bool fistWeight = true;    // Fist は握り具合で強さが変わる
         public bool stopBlink = true;     // 表情中はまばたき・目の動きを止める
         public int writeDefaults;         // 0: 自動 1: ON 2: OFF

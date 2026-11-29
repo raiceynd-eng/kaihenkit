@@ -139,7 +139,12 @@ namespace KaihenKit.FaceAnim
                 return;
             }
 
-            _tab = GUILayout.Toolbar(_tab, Tabs, GUILayout.Height(24));
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _tab = GUILayout.Toolbar(_tab, Tabs, GUILayout.Height(24));
+                if (GUILayout.Button(new GUIContent("👀 フェイスビューアー", "表情アニメーションを顔のサムネで一覧。そこから欄へドラッグして入れられます"), GUILayout.Width(120), GUILayout.Height(24)))
+                    EditorApplication.ExecuteMenuItem(KitUtil.MenuRoot + "フェイスビューアー");
+            }
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
             switch (_tab)
             {
@@ -251,6 +256,22 @@ namespace KaihenKit.FaceAnim
                 for (int g = 1; g <= 7; g++) ClipField(FaceAnimBuilder.GestureNames[g], ref p.right[g]);
             }
             GUILayout.Label("空のところは、もう片方の手の表情（どちらも空ならいつもの顔）になります。", EditorStyles.wordWrappedMiniLabel);
+
+            // 両手で違うジェスチャーをしたとき
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                GUILayout.Label("両手で違うジェスチャーをしたとき（組み合わせが無い場合）", EditorStyles.miniBoldLabel);
+                EditorGUI.BeginChangeCheck();
+                int pr = GUILayout.Toolbar(s.handPriority, new[] { "右手の表情を優先", "左手の表情を優先" });
+                bool pm = EditorGUILayout.ToggleLeft(new GUIContent("ゲーム内のメニューでも切り替えられるようにする", "メニューに「左手を優先」が増えます（ON で左手優先、OFF で右手優先）。ここで選んだ方が最初の状態になります"), s.priorityMenu);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(s, "表情アニメーター");
+                    s.handPriority = pr;
+                    s.priorityMenu = pm;
+                    EditorUtility.SetDirty(s);
+                }
+            }
 
             // 両手の組み合わせ
             GUILayout.Space(6);
@@ -387,7 +408,6 @@ namespace KaihenKit.FaceAnim
             var s = _setup;
             EditorGUI.BeginChangeCheck();
             float tr = EditorGUILayout.Slider(new GUIContent("表情の切り替わり（秒）", "0 だとパッと切り替わります。0.1〜0.2 くらいがなめらかです"), s.transition, 0f, 1f);
-            int pr = EditorGUILayout.Popup(new GUIContent("両手のとき", "左右で違うジェスチャーをしたとき、どちらの手の表情にするか（組み合わせがあればそちら）"), s.handPriority, new[] { "右手を優先", "左手を優先" });
             bool fw = EditorGUILayout.Toggle(new GUIContent("Fist は握り具合で強さを変える", "コントローラーのトリガーを握るほど、表情が強くなります"), s.fistWeight);
             bool sb = EditorGUILayout.Toggle(new GUIContent("表情中はまばたきを止める", "目を閉じる表情などで、まばたきが重ならないようにします"), s.stopBlink);
             int wd = EditorGUILayout.Popup(new GUIContent("Write Defaults", "自動にすると、アバターの FX に合わせます"), s.writeDefaults,
@@ -399,7 +419,6 @@ namespace KaihenKit.FaceAnim
             {
                 Undo.RecordObject(s, "表情アニメーター");
                 s.transition = tr;
-                s.handPriority = pr;
                 s.fistWeight = fw;
                 s.stopBlink = sb;
                 s.writeDefaults = wd;
