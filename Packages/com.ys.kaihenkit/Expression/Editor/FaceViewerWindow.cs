@@ -26,6 +26,10 @@ namespace KaihenKit.Expression
         string _search = "";
         bool _faceOnly = true;
         float _size = 110f;
+        float _zoom = 1f;
+        bool _wholeHead;
+        int _bg;
+        static readonly Color[] Bgs = { new Color(0.16f, 0.16f, 0.19f, 1f), new Color(0.55f, 0.55f, 0.58f, 1f), new Color(0.95f, 0.95f, 0.95f, 1f) };
         Vector2 _scroll, _detailScroll;
         AnimationClip _sel, _previewing;
         string _facePath;
@@ -37,6 +41,13 @@ namespace KaihenKit.Expression
             w.titleContent = new GUIContent("フェイスビューアー");
             w.minSize = new Vector2(360, 360);
             if (w._avatar == null) w.SetAvatar(KitUtil.GuessAvatar());
+        }
+
+        void OnEnable()
+        {
+            _zoom = EditorPrefs.GetFloat("KaihenKit.FaceViewer.Zoom", 1f);
+            _wholeHead = EditorPrefs.GetBool("KaihenKit.FaceViewer.Whole", false);
+            _bg = EditorPrefs.GetInt("KaihenKit.FaceViewer.Bg", 0);
         }
 
         void OnDisable()
@@ -131,7 +142,7 @@ namespace KaihenKit.Expression
             try
             {
                 FacePose.Apply(_avatar, clip);
-                return IconCapture.CaptureFace(_avatar, 160, new Color(0.16f, 0.16f, 0.19f, 1f));
+                return IconCapture.CaptureFace(_avatar, 160, Bgs[_bg], _zoom, _wholeHead);
             }
             finally
             {
@@ -198,6 +209,23 @@ namespace KaihenKit.Expression
                 _faceOnly = GUILayout.Toggle(_faceOnly, new GUIContent("顔だけ", "顔のシェイプキーを動かすアニメーションだけ出します"), EditorStyles.toolbarButton, GUILayout.Width(44));
                 _size = GUILayout.HorizontalSlider(_size, 64f, 200f, GUILayout.Width(70));
                 if (GUILayout.Button(new GUIContent("撮り直し", "サムネを全部撮り直します"), EditorStyles.toolbarButton, GUILayout.Width(52))) ClearThumbs();
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUI.BeginChangeCheck();
+                _wholeHead = GUILayout.Toolbar(_wholeHead ? 1 : 0, new[] { "顔アップ", "頭全体" }, EditorStyles.miniButton, GUILayout.Width(120)) == 1;
+                GUILayout.Label("寄り", EditorStyles.miniLabel, GUILayout.Width(26));
+                _zoom = GUILayout.HorizontalSlider(_zoom, 0.6f, 1.6f, GUILayout.Width(70));
+                GUILayout.Label("背景", EditorStyles.miniLabel, GUILayout.Width(26));
+                _bg = GUILayout.Toolbar(_bg, new[] { "暗", "灰", "明" }, EditorStyles.miniButton, GUILayout.Width(90));
+                if (EditorGUI.EndChangeCheck())
+                {
+                    EditorPrefs.SetFloat("KaihenKit.FaceViewer.Zoom", _zoom);
+                    EditorPrefs.SetBool("KaihenKit.FaceViewer.Whole", _wholeHead);
+                    EditorPrefs.SetInt("KaihenKit.FaceViewer.Bg", _bg);
+                    ClearThumbs();
+                }
+                GUILayout.FlexibleSpace();
             }
 
             var shown = Shown().ToList();

@@ -118,6 +118,7 @@ namespace KaihenKit.Core
                         if (smr.sharedMesh == null) continue;
                         mesh = new Mesh { name = "KaihenKitIconBake" };
                         smr.BakeMesh(mesh, true);
+                        mesh.RecalculateBounds(); // 固めた形で範囲を測り直す（元の Bounds がずれていても消えないように）
                         meshes.Add(mesh);
                         m = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
                     }
@@ -165,7 +166,7 @@ namespace KaihenKit.Core
         /// 今の顔（AnimationMode などで表情を当てた状態）を正面から撮る。
         /// 目の位置から顔の範囲を決めて、平行投影・専用ライトで撮るので、暗くなったり髪や体に隠れたりしにくい。
         /// </summary>
-        public static Texture2D CaptureFace(GameObject avatar, int size, Color background)
+        public static Texture2D CaptureFace(GameObject avatar, int size, Color background, float zoom = 1f, bool wholeHead = false)
         {
             var anim = avatar != null ? avatar.GetComponent<Animator>() : null;
             if (anim == null || !anim.isHuman) return null;
@@ -191,15 +192,36 @@ namespace KaihenKit.Core
                 half = len * 1.5f;
             }
 
+            if (wholeHead)
+            {
+                // 頭全体（髪型まで）が入るように、少し上・広めに
+                center += up * half * 0.45f;
+                half *= 1.65f;
+            }
+            half /= Mathf.Max(0.3f, zoom);
+
             var temps = new List<GameObject>();
             var meshes = new List<Mesh>();
             GameObject lightGo = null;
             try
             {
-                // 顔のまわりにあるものだけ写す（体の奥や足は入れない）
+                // 頭に付いているもの（顔・髪・帽子・アクセ）と、頭の骨で動くメッシュを写す。
+                // 範囲（Bounds）だけで選ぶと、Bounds がずれている髪が抜けてしまうため、骨のつながりで選ぶ
+                bool NearHead(Renderer r)
+                {
+                    if (r.transform.IsChildOf(head)) return true;
+                    if (r is SkinnedMeshRenderer smr)
+                    {
+                        if (smr.rootBone != null && smr.rootBone.IsChildOf(head)) return true;
+                        var bones = smr.bones;
+                        for (int i = 0; i < bones.Length; i++)
+                            if (bones[i] != null && bones[i].IsChildOf(head)) return true;
+                    }
+                    return r.bounds.SqrDistance(center) < half * half * 16f;
+                }
                 var near = avatar.GetComponentsInChildren<Renderer>(false)
                     .Where(r => r.enabled && (r is SkinnedMeshRenderer || r is MeshRenderer))
-                    .Where(r => r.bounds.SqrDistance(center) < half * half * 9f).ToList();
+                    .Where(NearHead).ToList();
                 MakeTemps(near, temps, meshes, new List<Vector3>());
                 if (temps.Count == 0) return null;
                 var light = MakeLight(out lightGo);
@@ -221,10 +243,10 @@ namespace KaihenKit.Core
                     cam.allowHDR = false;
                     cam.allowMSAA = false;
                     // 顔の前 0.6m から。手前は前髪より前、奥は後頭部まで
-                    cam.transform.position = center + fwd * 0.6f;
+                    cam.transform.position = center + fwd * 1.0f;
                     cam.transform.rotation = rot;
-                    cam.nearClipPlane = 0.3f;
-                    cam.farClipPlane = 0.6f + half * 3f;
+                    cam.nearClipPlane = 0.5f;          // 顔の 0.5m 手前より近い物（構えた手など）は写さない
+                    cam.farClipPlane = 1.0f + 1.0f;    // 後ろ髪まで
                     cam.targetTexture = rt;
                     var big = Shot(cam, rt, size * 2, background);
                     var px = Downsample(big, size * 2);
