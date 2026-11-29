@@ -1,0 +1,309 @@
+// 最近インポートしたファイルを Project ウィンドウで色分けする
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace KaihenKit.Core
+{
+    [InitializeOnLoad]
+    public static class RecentImportHighlight
+    {
+        [Serializable]
+        class Batch
+        {
+            public string name;
+            public string time;
+            public long lastTicks;
+            public bool package;
+            public List<string> guids = new List<string>();
+        }
+
+        [Serializable]
+        class Store
+        {
+            public List<Batch> batches = new List<Batch>();
+        }
+
+        const string FilePath = "Library/KaihenKit/recent_imports.json";
+        const string EnabledKey = "KaihenKit.RecentImport.Enabled";
+        const string InPkgKey = "KaihenKit.RecentImport.InPackage";
+        const int KeepBatches = 10;
+        const int ColoredBatches = 3;
+
+        // 新しい順：緑 → 青 → 紫
+        static readonly Color[] Colors =
+        {
+            new Color(0.25f, 0.85f, 0.35f),
+            new Color(0.30f, 0.60f, 1.00f),
+            new Color(0.75f, 0.45f, 1.00f),
+        };
+
+        static readonly string[] Skip =
+        {
+            "Assets/KaihenKit_Generated", "Assets/ZZZ_GeneratedAssets", "Assets/_LockedShaderCache", "Assets/__Generated",
+        };
+
+        static Store _store;
+        static Dictionary<string, int> _fileRank = new Dictionary<string, int>();
+        static Dictionary<string, int> _folderRank = new Dictionary<string, int>();
+        static bool _saveQueued;
+
+        public static bool Enabled
+        {
+            get => EditorPrefs.GetBool(EnabledKey, true);
+            set
+            {
+                EditorPrefs.SetBool(EnabledKey, value);
+                EditorApplication.RepaintProjectWindow();
+            }
+        }
+
+        static RecentImportHighlight()
+        {
+            AssetDatabase.importPackageStarted += n =>
+            {
+                SetPkg(n);
+                StartBatch(n, true);
+            };
+            AssetDatabase.importPackageCompleted += n => SessionState.EraseString(InPkgKey);
+            AssetDatabase.importPackageCancelled += n => SessionState.EraseString(InPkgKey);
+            AssetDatabase.importPackageFailed += (n, e) => SessionState.EraseString(InPkgKey);
+            EditorApplication.projectWindowItemOnGUI += OnItemGUI;
+        }
+
+        // ───── 保存・読み込み ─────
+        static Store S
+        {
+            get
+            {
+                if (_store != null) return _store;
+                _store = new Store();
+                try
+                {
+                    if (File.Exists(FilePath)) _store = JsonUtility.FromJson<Store>(File.ReadAllText(FilePath)) ?? new Store();
+                }
+                catch
+                {
+                    _store = new Store();
+                }
+                Rebuild();
+                return _store;
+            }
+        }
+
+        static void QueueSave()
+        {
+            Rebuild();
+            EditorApplication.RepaintProjectWindow();
+            if (_saveQueued) return;
+            _saveQueued = true;
+            EditorApplication.delayCall += () =>
+            {
+                _saveQueued = false;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                    File.WriteAllText(FilePath, JsonUtility.ToJson(S));
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[改変キット] 最近のインポート記録を保存できません: " + ex.Message);
+                }
+            };
+        }
+
+        static void Rebuild()
+        {
+            _fileRank = new Dictionary<string, int>();
+            _folderRank = new Dictionary<string, int>();
+            if (_store == null) return;
+            for (int i = 0; i < Math.Min(ColoredBatches, _store.batches.Count); i++)
+            {
+                foreach (var g in _store.batches[i].guids)
+                {
+                    if (_fileRank.ContainsKey(g)) continue;
+                    _fileRank[g] = i;
+                    var p = AssetDatabase.GUIDToAssetPath(g);
+                    for (var d = Parent(p); !string.IsNullOrEmpty(d) && d != "Assets"; d = Parent(d))
+                    {
+                        if (_folderRank.TryGetValue(d, out var r) && r <= i) break;
+                        _folderRank[d] = i;
+                    }
+                }
+            }
+        }
+
+        static string Parent(string p)
+        {
+            if (string.IsNullOrEmpty(p)) return null;
+            int i = p.LastIndexOf('/');
+            return i > 0 ? p.Substring(0, i) : null;
+        }
+
+        static Batch StartBatch(string name, bool package)
+        {
+            var b = new Batch { name = name, package = package, time = DateTime.Now.ToString("MM/dd HH:mm"), lastTicks = DateTime.UtcNow.Ticks };
+            S.batches.Insert(0, b);
+            while (S.batches.Count > KeepBatches) S.batches.RemoveAt(S.batches.Count - 1);
+            QueueSave();
+            return b;
+        }
+
+        // ───── インポートの記録 ─────
+        internal static void OnImported(string[] imported)
+        {
+            if (imported == null || imported.Length == 0) return;
+            string pkg = CurrentPkg();
+            var now = DateTime.UtcNow;
+            var add = new List<string>();
+            foreach (var p in imported)
+            {
+                if (!p.StartsWith("Assets/") || Skip.Any(s => p.StartsWith(s))) continue;
+                if (AssetDatabase.IsValidFolder(p)) continue;
+                // パッケージ以外は「新しく増えたファイル」だけ（設定変更などの再インポートは除く）
+                if (pkg.Length == 0 && !IsNewFile(p, now)) continue;
+                var g = AssetDatabase.AssetPathToGUID(p);
+                if (!string.IsNullOrEmpty(g)) add.Add(g);
+            }
+            if (add.Count == 0) return;
+
+            Batch b = S.batches.FirstOrDefault();
+            if (pkg.Length > 0)
+            {
+                SetPkg(pkg); // インポートが続いている間は延長
+                if (b == null || !b.package || b.name != pkg) b = StartBatch(pkg, true);
+            }
+            else if (b == null || b.package || now.Ticks - b.lastTicks > TimeSpan.FromSeconds(30).Ticks)
+            {
+                b = StartBatch("追加したファイル", false);
+            }
+            var set = new HashSet<string>(b.guids);
+            foreach (var g in add)
+                if (set.Add(g)) b.guids.Add(g);
+            b.lastTicks = now.Ticks;
+            QueueSave();
+        }
+
+        // 完了通知が来なかった場合（途中でスクリプトの再読み込みが挟まった等）に備えて、2分で自動的に終わり扱い
+        static void SetPkg(string name) => SessionState.SetString(InPkgKey, name + "\t" + DateTime.UtcNow.Ticks);
+
+        static string CurrentPkg()
+        {
+            var v = SessionState.GetString(InPkgKey, "");
+            int t = v.LastIndexOf('\t');
+            if (t < 0 || !long.TryParse(v.Substring(t + 1), out var ticks)) return "";
+            if (DateTime.UtcNow.Ticks - ticks > TimeSpan.FromMinutes(2).Ticks)
+            {
+                SessionState.EraseString(InPkgKey);
+                return "";
+            }
+            return v.Substring(0, t);
+        }
+
+        static bool IsNewFile(string path, DateTime now)
+        {
+            try
+            {
+                var meta = path + ".meta";
+                if (!File.Exists(meta)) return true;
+                return (now - File.GetCreationTimeUtc(meta)).TotalSeconds < 120;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        // ───── 描画 ─────
+        static void OnItemGUI(string guid, Rect rect)
+        {
+            if (Event.current.type != EventType.Repaint || !Enabled) return;
+            if (S.batches.Count == 0) return;
+            int rank;
+            bool folder = false;
+            if (!_fileRank.TryGetValue(guid, out rank))
+            {
+                var p = AssetDatabase.GUIDToAssetPath(guid);
+                if (string.IsNullOrEmpty(p) || !_folderRank.TryGetValue(p, out rank)) return;
+                folder = true;
+            }
+            var c = Colors[rank];
+            if (rect.height <= 20f)
+            {
+                // リスト表示：行全体を薄く塗って、左に濃い線
+                var bg = c;
+                bg.a = folder ? 0.10f : 0.22f;
+                EditorGUI.DrawRect(rect, bg);
+                var bar = c;
+                bar.a = folder ? 0.6f : 1f;
+                EditorGUI.DrawRect(new Rect(rect.x - 3f, rect.y, 3f, rect.height), bar);
+            }
+            else
+            {
+                // アイコン表示：上辺に帯
+                var bar = c;
+                bar.a = folder ? 0.6f : 1f;
+                EditorGUI.DrawRect(new Rect(rect.x, rect.y, rect.width, 3f), bar);
+            }
+        }
+
+        // ───── メニュー ─────
+        const string M = KitUtil.MenuRoot + "最近のインポート/";
+
+        [MenuItem(M + "色分けする", priority = 800)]
+        static void Toggle() => Enabled = !Enabled;
+
+        [MenuItem(M + "色分けする", true)]
+        static bool ToggleCheck()
+        {
+            Menu.SetChecked(M + "色分けする", Enabled);
+            return true;
+        }
+
+        [MenuItem(M + "いちばん新しいインポートを選択", priority = 801)]
+        static void SelectNewest()
+        {
+            var b = S.batches.FirstOrDefault();
+            if (b == null) return;
+            var objs = b.guids.Select(AssetDatabase.GUIDToAssetPath).Where(p => !string.IsNullOrEmpty(p))
+                .Select(AssetDatabase.LoadMainAssetAtPath).Where(o => o != null).ToArray();
+            Selection.objects = objs;
+            if (objs.Length > 0) EditorGUIUtility.PingObject(objs[0]);
+        }
+
+        [MenuItem(M + "色分けを消す（全部既読にする）", priority = 820)]
+        static void Clear()
+        {
+            S.batches.Clear();
+            QueueSave();
+        }
+
+        [MenuItem(M + "履歴を見る", priority = 802)]
+        static void ShowHistory()
+        {
+            var lines = S.batches.Select((b, i) =>
+                (i < ColoredBatches ? new[] { "■緑 ", "■青 ", "■紫 " }[i] : "　　 ") + b.time + "  " + b.name + "（" + b.guids.Count + " ファイル）");
+            EditorUtility.DisplayDialog("最近のインポート", lines.Any() ? string.Join("\n", lines) : "記録はまだありません。", "OK");
+        }
+    }
+
+    class RecentImportPostprocessor : AssetPostprocessor
+    {
+        static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
+        {
+            try
+            {
+                RecentImportHighlight.OnImported(imported);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[改変キット] 最近のインポートの記録に失敗: " + ex.Message);
+            }
+        }
+    }
+}
+#endif

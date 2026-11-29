@@ -1,0 +1,316 @@
+// 改変キット 共通部品（ほかのツールから使う小物と、ホーム画面・旧版の掃除）
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace KaihenKit.Core
+{
+    public static class KitUtil
+    {
+        public const string MenuRoot = "Tools/改変キット/";
+        public const string GeneratedDir = "Assets/KaihenKit_Generated";
+
+        /// <summary>親をたどって VRC Avatar Descriptor の付いたオブジェクトを探す（無ければ一番上）</summary>
+        public static GameObject FindAvatarRoot(GameObject go)
+        {
+            if (go == null) return null;
+            for (var t = go.transform; t != null; t = t.parent)
+                if (t.GetComponent("VRCAvatarDescriptor") != null) return t.gameObject;
+            return go.transform.root.gameObject;
+        }
+
+        public static bool IsAvatar(GameObject go)
+        {
+            return go != null && go.GetComponent("VRCAvatarDescriptor") != null;
+        }
+
+        /// <summary>シーン上のアバターを全部</summary>
+        public static List<GameObject> SceneAvatars()
+        {
+            var list = new List<GameObject>();
+            for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
+            {
+                var sc = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i);
+                if (!sc.isLoaded) continue;
+                foreach (var r in sc.GetRootGameObjects())
+                    if (IsAvatar(r)) list.Add(r);
+            }
+            return list;
+        }
+
+        /// <summary>選択中のものからアバターを推定（無ければシーンの最初のアバター）</summary>
+        public static GameObject GuessAvatar()
+        {
+            if (Selection.activeGameObject != null)
+            {
+                var a = FindAvatarRoot(Selection.activeGameObject);
+                if (IsAvatar(a)) return a;
+            }
+            return SceneAvatars().FirstOrDefault();
+        }
+
+        /// <summary>顔のメッシュ（Viseme に使っているもの → 直下の Body）</summary>
+        public static SkinnedMeshRenderer FindFaceMesh(GameObject avatar)
+        {
+            if (avatar == null) return null;
+            var desc = avatar.GetComponent("VRCAvatarDescriptor");
+            if (desc != null)
+            {
+                var so = new SerializedObject(desc);
+                var p = so.FindProperty("VisemeSkinnedMesh");
+                if (p != null && p.objectReferenceValue is SkinnedMeshRenderer smr) return smr;
+            }
+            var body = avatar.transform.Find("Body");
+            if (body != null && body.GetComponent<SkinnedMeshRenderer>() != null) return body.GetComponent<SkinnedMeshRenderer>();
+            return avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                .Where(s => s.sharedMesh != null)
+                .OrderByDescending(s => s.sharedMesh.blendShapeCount)
+                .FirstOrDefault();
+        }
+
+        public static string RelativePath(Transform t, Transform root)
+        {
+            return AnimationUtility.CalculateTransformPath(t, root);
+        }
+
+        public static void EnsureFolder(string path)
+        {
+            if (string.IsNullOrEmpty(path) || AssetDatabase.IsValidFolder(path)) return;
+            var segs = path.Split('/');
+            string cur = segs[0];
+            for (int i = 1; i < segs.Length; i++)
+            {
+                string next = cur + "/" + segs[i];
+                if (!AssetDatabase.IsValidFolder(next)) AssetDatabase.CreateFolder(cur, segs[i]);
+                cur = next;
+            }
+        }
+
+        public static string SafeFileName(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "_";
+            foreach (var c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
+            return s.Replace('/', '_');
+        }
+
+        public static bool Has(string text, string search)
+        {
+            return !string.IsNullOrEmpty(text) && text.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static bool HasAny(string text, IEnumerable<string> keys)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            foreach (var k in keys)
+                if (!string.IsNullOrEmpty(k) && text.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+
+        // ───── 撮影（アイコン・表情サムネ用） ─────
+        const int CaptureLayer = 31;
+
+        /// <summary>
+        /// 指定したレンダラーだけを写した画像を作る（背景は透明）。
+        /// focus を中心に、forward 方向から distance 離れて撮る。
+        /// </summary>
+        public static Texture2D Capture(IEnumerable<Renderer> renderers, Vector3 focus, Vector3 forward, float distance,
+            float fov, int size, Color background)
+        {
+            var list = renderers.Where(r => r != null).ToList();
+            var layers = list.Select(r => r.gameObject.layer).ToList();
+            var cam = new GameObject("KaihenKitCaptureCamera") { hideFlags = HideFlags.HideAndDontSave }.AddComponent<Camera>();
+            var rt = RenderTexture.GetTemporary(size, size, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var prev = RenderTexture.active;
+            Texture2D tex = null;
+            try
+            {
+                foreach (var r in list) r.gameObject.layer = CaptureLayer;
+                cam.enabled = false;
+                cam.cullingMask = 1 << CaptureLayer;
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = background;
+                cam.fieldOfView = fov;
+                cam.nearClipPlane = 0.005f;
+                cam.farClipPlane = 50f;
+                if (forward.sqrMagnitude < 1e-6f) forward = Vector3.forward;
+                cam.transform.position = focus + forward.normalized * distance;
+                cam.transform.LookAt(focus);
+                cam.targetTexture = rt;
+                cam.Render();
+                RenderTexture.active = rt;
+                tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                tex.ReadPixels(new Rect(0, 0, size, size), 0, 0);
+                tex.Apply();
+            }
+            finally
+            {
+                for (int i = 0; i < list.Count; i++) list[i].gameObject.layer = layers[i];
+                cam.targetTexture = null;
+                RenderTexture.active = prev;
+                RenderTexture.ReleaseTemporary(rt);
+                UnityEngine.Object.DestroyImmediate(cam.gameObject);
+            }
+            return tex;
+        }
+
+        /// <summary>レンダラー全体が収まるように撮る（アイコン用）</summary>
+        public static Texture2D CaptureFit(IEnumerable<Renderer> renderers, Vector3 forward, int size)
+        {
+            var list = renderers.Where(r => r != null && r.enabled).ToList();
+            if (list.Count == 0) return null;
+            var b = list[0].bounds;
+            foreach (var r in list) b.Encapsulate(r.bounds);
+            float radius = Mathf.Max(b.extents.magnitude, 0.01f);
+            const float fov = 25f;
+            float dist = radius / Mathf.Sin(fov * 0.5f * Mathf.Deg2Rad);
+            return Capture(list, b.center, forward, dist, fov, size, new Color(0, 0, 0, 0));
+        }
+
+        public static string SavePng(Texture2D tex, string folder, string name)
+        {
+            EnsureFolder(folder);
+            string path = AssetDatabase.GenerateUniqueAssetPath(folder + "/" + SafeFileName(name) + ".png");
+            File.WriteAllBytes(path, tex.EncodeToPNG());
+            AssetDatabase.ImportAsset(path);
+            var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (imp != null)
+            {
+                imp.alphaIsTransparency = true;
+                imp.mipmapEnabled = false;
+                imp.maxTextureSize = 256;
+                imp.textureCompression = TextureImporterCompression.Compressed;
+                imp.SaveAndReimport();
+            }
+            return path;
+        }
+    }
+
+    // ───────────────────────── ホーム画面 ─────────────────────────
+    public class KaihenKitHome : EditorWindow
+    {
+        struct ToolInfo
+        {
+            public string name, desc, menu;
+        }
+
+        static readonly ToolInfo[] Tools =
+        {
+            new ToolInfo { name = "アセットカタログ", desc = "入れた商品をサムネで探す・BOOTH連携・未導入・クレジット出力", menu = KitUtil.MenuRoot + "アセットカタログ" },
+            new ToolInfo { name = "試着室", desc = "カタログの商品を、今のアバター用のPrefabを探して着せてみる", menu = KitUtil.MenuRoot + "試着室" },
+            new ToolInfo { name = "衣装セットアップ", desc = "トグル・体型ラジアル・シェイプキー同期・貫通対策・コーデ・アイコン", menu = KitUtil.MenuRoot + "衣装セットアップ" },
+            new ToolInfo { name = "マテリアル・MatCap", desc = "アバターのマテリアル一覧、MatCapやテクスチャの差し替え・一括コピー", menu = KitUtil.MenuRoot + "マテリアル・MatCap" },
+            new ToolInfo { name = "体型・位置調整", desc = "ボーンの拡大縮小（MA Scale Adjuster）、髪などの位置調整、プリセット", menu = KitUtil.MenuRoot + "体型・位置調整" },
+            new ToolInfo { name = "表情ワークベンチ", desc = "スライダーで表情を作って保存、強さ違い・左右反転、サムネ一覧", menu = KitUtil.MenuRoot + "表情ワークベンチ" },
+            new ToolInfo { name = "メニュープレビュー", desc = "ゲーム内メニューの完成形を確認、bit残量、いらない項目を非破壊で隠す・ギミックごと外す", menu = KitUtil.MenuRoot + "メニュープレビュー" },
+            new ToolInfo { name = "負荷チェック", desc = "ランクの内訳、あと何を減らせば上がるか、外したらどうなるか", menu = KitUtil.MenuRoot + "負荷チェック" },
+            new ToolInfo { name = "バウンズ・明るさ統一", desc = "消える・ちらつく・パーツごとに明るさが違う、を直す", menu = KitUtil.MenuRoot + "バウンズ・明るさ統一" },
+        };
+
+        Vector2 _scroll;
+
+        [MenuItem(KitUtil.MenuRoot + "ホーム", priority = 0)]
+        static void Open()
+        {
+            var w = GetWindow<KaihenKitHome>();
+            w.titleContent = new GUIContent("改変キット");
+            w.minSize = new Vector2(320, 240);
+        }
+
+        void OnGUI()
+        {
+            GUILayout.Label("改変キット", new GUIStyle(EditorStyles.boldLabel) { fontSize = 15 });
+            GUILayout.Label("使いたいツールを押してください。Hierarchy の EO / 表示ボタンは常に有効です。", EditorStyles.wordWrappedMiniLabel);
+            _scroll = EditorGUILayout.BeginScrollView(_scroll);
+            foreach (var t in Tools)
+            {
+                using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
+                {
+                    if (GUILayout.Button(t.name, GUILayout.Width(130), GUILayout.Height(32)))
+                    {
+                        if (!EditorApplication.ExecuteMenuItem(t.menu))
+                        {
+                            ShowNotification(new GUIContent("このツールは今は使えません（Modular Avatar が必要なものがあります）"));
+                        }
+                    }
+                    GUILayout.Label(t.desc, EditorStyles.wordWrappedMiniLabel);
+                }
+            }
+            EditorGUILayout.EndScrollView();
+        }
+    }
+
+    // ───────────────────────── 旧版（単体ファイル版）の検出 ─────────────────────────
+    [InitializeOnLoad]
+    static class LegacyCleaner
+    {
+        const string SkipKey = "KaihenKit.LegacySkip";
+
+        static readonly string[][] Legacy =
+        {
+            new[] { "AssetCatalog", "namespace AssetCatalogTool" },
+            new[] { "AvatarShelf", "namespace AvatarShelfTool" },
+            new[] { "OutfitToggleGenerator", "namespace OutfitToggleGenerator" },
+            new[] { "CompactHierarchyToggles", "namespace CompactHierarchy" },
+        };
+
+        static LegacyCleaner()
+        {
+            EditorApplication.delayCall += Check;
+        }
+
+        [MenuItem(KitUtil.MenuRoot + "その他/旧版のファイルを探して削除", priority = 900)]
+        static void CheckManual()
+        {
+            SessionState.SetBool(SkipKey, false);
+            Check(true);
+        }
+
+        static void Check()
+        {
+            Check(false);
+        }
+
+        static void Check(bool manual)
+        {
+            if (!manual && SessionState.GetBool(SkipKey, false)) return;
+            var found = new List<string>();
+            foreach (var row in Legacy)
+            {
+                foreach (var g in AssetDatabase.FindAssets(row[0] + " t:MonoScript"))
+                {
+                    string p = AssetDatabase.GUIDToAssetPath(g);
+                    if (string.IsNullOrEmpty(p) || p.StartsWith("Assets/KaihenKit/", StringComparison.Ordinal) || p.StartsWith("Packages/", StringComparison.Ordinal)) continue;
+                    if (!p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (Path.GetFileNameWithoutExtension(p) != row[0]) continue;
+                    try
+                    {
+                        if (File.ReadAllText(p).Contains(row[1])) found.Add(p);
+                    }
+                    catch
+                    {
+                        // 読めないものは対象外
+                    }
+                }
+            }
+            if (found.Count == 0)
+            {
+                if (manual) EditorUtility.DisplayDialog("改変キット", "旧版のファイルは見つかりませんでした。", "OK");
+                return;
+            }
+            int r = EditorUtility.DisplayDialogComplex("改変キット：旧版が見つかりました",
+                "改変キットに統合された旧版のファイルが残っています。\n両方あると、ボタンやメニューが二重に出ます。\n\n" +
+                string.Join("\n", found.ToArray()) +
+                "\n\nゴミ箱へ移動しますか？（登録データ・サムネはそのまま引き継がれます）",
+                "ゴミ箱へ移動", "今回は何もしない", "このセッションでは聞かない");
+            if (r == 2) SessionState.SetBool(SkipKey, true);
+            if (r != 0) return;
+            foreach (var p in found) AssetDatabase.MoveAssetToTrash(p);
+            AssetDatabase.Refresh();
+        }
+    }
+}
+#endif

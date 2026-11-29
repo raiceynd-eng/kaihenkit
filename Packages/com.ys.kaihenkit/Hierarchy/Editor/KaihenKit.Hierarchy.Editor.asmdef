@@ -1,0 +1,24 @@
+{
+    "name": "KaihenKit.Hierarchy.Editor",
+    "rootNamespace": "",
+    "references": [
+        "nadena.dev.modular-avatar.core"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.modular-avatar",
+            "expression": "",
+            "define": "KAIHEN_MA"
+        }
+    ],
+    "noEngineReferences": false
+}

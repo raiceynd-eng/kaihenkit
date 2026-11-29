@@ -1,0 +1,18 @@
+{
+    "name": "KaihenKit.Material.Editor",
+    "rootNamespace": "",
+    "references": [
+        "KaihenKit.Core.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -1,0 +1,29 @@
+{
+    "name": "KaihenKit.TryOn.Editor",
+    "rootNamespace": "",
+    "references": [
+        "KaihenKit.Core.Editor",
+        "KaihenKit.Catalog.Editor",
+        "nadena.dev.modular-avatar.core",
+        "nadena.dev.modular-avatar.core.editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "KAIHEN_MA"
+    ],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.modular-avatar",
+            "expression": "",
+            "define": "KAIHEN_MA"
+        }
+    ],
+    "noEngineReferences": false
+}

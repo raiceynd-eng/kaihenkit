@@ -1,0 +1,25 @@
+{
+    "name": "KaihenKit.Performance.Editor",
+    "rootNamespace": "",
+    "references": [
+        "KaihenKit.Core.Editor",
+        "nadena.dev.ndmf"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "",
+            "define": "KAIHEN_NDMF"
+        }
+    ],
+    "noEngineReferences": false
+}
