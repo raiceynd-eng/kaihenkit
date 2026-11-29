@@ -1,0 +1,55 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace KaihenKit.FaceAnim
+{
+    /// <summary>表情アニメーターの設定（あとから開いて直せるように保存しておく）。アップロードには含まれない。</summary>
+    [DisallowMultipleComponent]
+    [AddComponentMenu("改変キット/表情アニメーターの設定")]
+    public class KaihenFaceSetup : MonoBehaviour, VRC.SDKBase.IEditorOnly
+    {
+        [Serializable]
+        public class Combo
+        {
+            public int left = 1;
+            public int right = 1;
+            public AnimationClip clip;
+        }
+
+        [Serializable]
+        public class Pattern
+        {
+            public string name = "通常";
+            public AnimationClip idle;
+            // 1:Fist 2:Open 3:Point 4:Peace 5:RockNRoll 6:Gun 7:ThumbsUp（0 は使わない）
+            public AnimationClip[] left = new AnimationClip[8];
+            public AnimationClip[] right = new AnimationClip[8];
+            public List<Combo> combos = new List<Combo>();
+            public Texture2D icon;
+        }
+
+        [Serializable]
+        public class MenuFace
+        {
+            public string name = "表情";
+            public AnimationClip clip;
+            public Texture2D icon;
+        }
+
+        public List<Pattern> patterns = new List<Pattern> { new Pattern() };
+        public bool separateHands;
+        public List<MenuFace> menuFaces = new List<MenuFace>();
+
+        public float transition = 0.1f;
+        public int handPriority;          // 0: 右手優先 1: 左手優先
+        public bool fistWeight = true;    // Fist は握り具合で強さが変わる
+        public bool stopBlink = true;     // 表情中はまばたき・目の動きを止める
+        public int writeDefaults;         // 0: 自動 1: ON 2: OFF
+        public bool includeFxFaceKeys = true; // 元の FX の表情で動くシェイプキーも上書きする
+        public string menuName = "表情";
+        public bool menuIcons = true;
+
+        public RuntimeAnimatorController generated;
+    }
+}

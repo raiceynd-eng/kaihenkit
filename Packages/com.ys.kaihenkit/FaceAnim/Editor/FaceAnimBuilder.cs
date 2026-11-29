@@ -1,0 +1,535 @@
+// 表情アニメーター：設定からアニメーターコントローラーと MA の部品を作る
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using KaihenKit.Core;
+using nadena.dev.modular_avatar.core;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Avatars.ScriptableObjects;
+using VRC.SDKBase;
+using Ctl = VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu.Control;
+
+namespace KaihenKit.FaceAnim
+{
+    public static class FaceAnimBuilder
+    {
+        public const string PatternParam = "KaihenFace/Pattern";
+        public const string SelectParam = "KaihenFace/Select";
+        public static readonly string[] GestureNames = { "なし", "Fist（グー）", "Open（パー）", "Point（指さし）", "Peace（チョキ）", "RockNRoll", "Gun（銃）", "ThumbsUp（いいね）" };
+        public static readonly string[] GestureShort = { "なし", "Fist", "Open", "Point", "Peace", "Rock", "Gun", "Thumbs" };
+
+        // ───────────── FX から読み込む ─────────────
+        /// <summary>アバターの FX にある手のジェスチャーの表情を読み取って、パターンに入れる</summary>
+        public static int LoadFromFx(GameObject avatar, KaihenFaceSetup.Pattern p, out bool separate)
+        {
+            separate = false;
+            var fx = FxController(avatar);
+            if (fx == null) return 0;
+            var left = new AnimationClip[8];
+            var right = new AnimationClip[8];
+            foreach (var layer in fx.layers)
+            {
+                var sm = layer.stateMachine;
+                if (sm == null) continue;
+                var trans = new List<AnimatorStateTransition>(sm.anyStateTransitions);
+                foreach (var cs in sm.states) trans.AddRange(cs.state.transitions);
+                foreach (var t in trans)
+                {
+                    var clip = ClipOf(t.destinationState?.motion);
+                    if (clip == null) continue;
+                    int gl = -1, gr = -1;
+                    foreach (var c in t.conditions)
+                    {
+                        if (c.mode != AnimatorConditionMode.Equals) continue;
+                        if (c.parameter == "GestureLeft") gl = (int)c.threshold;
+                        if (c.parameter == "GestureRight") gr = (int)c.threshold;
+                    }
+                    if (gl >= 1 && gl <= 7 && gr < 0 && left[gl] == null) left[gl] = clip;
+                    if (gr >= 1 && gr <= 7 && gl < 0 && right[gr] == null) right[gr] = clip;
+                    if (gl == 0 && gr < 0 && p.idle == null) p.idle = clip;
+                    if (gr == 0 && gl < 0 && p.idle == null) p.idle = clip;
+                }
+            }
+            int n = 0;
+            for (int g = 1; g <= 7; g++)
+            {
+                if (left[g] != null) { p.left[g] = left[g]; n++; }
+                if (right[g] != null) { p.right[g] = right[g]; n++; }
+                if (left[g] != null && right[g] != null && left[g] != right[g]) separate = true;
+            }
+            if (!separate)
+                for (int g = 1; g <= 7; g++)
+                    if (p.right[g] == null) p.right[g] = p.left[g];
+            return n;
+        }
+
+        static AnimationClip ClipOf(Motion m)
+        {
+            if (m is AnimationClip c) return c;
+            if (m is BlendTree bt)
+            {
+                // 握り具合のブレンドツリーなら、いちばん強い方
+                var last = bt.children.LastOrDefault();
+                return last.motion as AnimationClip;
+            }
+            return null;
+        }
+
+        public static AnimatorController FxController(GameObject avatar)
+        {
+            var d = avatar != null ? avatar.GetComponent<VRCAvatarDescriptor>() : null;
+            if (d == null || !d.customizeAnimationLayers) return null;
+            foreach (var l in d.baseAnimationLayers)
+                if (l.type == VRCAvatarDescriptor.AnimLayerType.FX && !l.isDefault)
+                    return l.animatorController as AnimatorController;
+            return null;
+        }
+
+        /// <summary>FX の Write Defaults が ON の状態が多いか</summary>
+        public static bool DetectWriteDefaults(GameObject avatar)
+        {
+            var fx = FxController(avatar);
+            if (fx == null) return false;
+            int on = 0, off = 0;
+            foreach (var l in fx.layers)
+                if (l.stateMachine != null)
+                    foreach (var s in l.stateMachine.states)
+                        if (s.state.writeDefaultValues) on++;
+                        else off++;
+            return on > off;
+        }
+
+        // ───────────── 作成 ─────────────
+        class Ctx
+        {
+            public KaihenFaceSetup setup;
+            public GameObject avatar;
+            public string folder;
+            public bool wd;
+            public List<EditorCurveBinding> keys;
+            public Dictionary<EditorCurveBinding, float> defaults;
+            public Dictionary<AnimationClip, AnimationClip> filled = new Dictionary<AnimationClip, AnimationClip>();
+            public AnimationClip defaultClip;
+            public AnimatorController ctrl;
+        }
+
+        public static string Build(KaihenFaceSetup setup, GameObject avatar)
+        {
+            var ctx = new Ctx { setup = setup, avatar = avatar };
+            ctx.wd = setup.writeDefaults == 0 ? DetectWriteDefaults(avatar) : setup.writeDefaults == 1;
+            ctx.folder = KitUtil.GeneratedDir + "/FaceAnimator/" + KitUtil.SafeFileName(avatar.name);
+            KitUtil.EnsureFolder(ctx.folder);
+            KitUtil.EnsureFolder(ctx.folder + "/Clips");
+
+            var clips = AllClips(setup).ToList();
+            if (clips.Count == 0) return null;
+
+            // 動かすプロパティ（全部の表情の和）と、その普段の値
+            var set = new HashSet<EditorCurveBinding>();
+            foreach (var c in clips)
+                foreach (var b in AnimationUtility.GetCurveBindings(c))
+                    set.Add(b);
+            if (setup.includeFxFaceKeys)
+            {
+                var fx = FxController(avatar);
+                var face = KitUtil.FindFaceMesh(avatar);
+                if (fx != null && face != null)
+                {
+                    string facePath = AnimationUtility.CalculateTransformPath(face.transform, avatar.transform);
+                    foreach (var c in fx.animationClips.Distinct())
+                        foreach (var b in AnimationUtility.GetCurveBindings(c))
+                            if (b.path == facePath && b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) set.Add(b);
+                }
+            }
+            ctx.keys = set.ToList();
+            ctx.defaults = new Dictionary<EditorCurveBinding, float>();
+            foreach (var b in ctx.keys)
+                ctx.defaults[b] = AnimationUtility.GetFloatValue(avatar, b, out var v) ? v : 0f;
+
+            ctx.defaultClip = MakeClip(ctx, "_Default", null);
+
+            // コントローラー（同じ場所に作り直す）
+            string path = ctx.folder + "/FaceAnimator.controller";
+            if (AssetDatabase.LoadAssetAtPath<AnimatorController>(path) != null) AssetDatabase.DeleteAsset(path);
+            ctx.ctrl = AnimatorController.CreateAnimatorControllerAtPath(path);
+            var c0 = ctx.ctrl;
+            c0.RemoveLayer(0);
+            c0.AddParameter("GestureLeft", AnimatorControllerParameterType.Int);
+            c0.AddParameter("GestureRight", AnimatorControllerParameterType.Int);
+            c0.AddParameter("GestureLeftWeight", AnimatorControllerParameterType.Float);
+            c0.AddParameter("GestureRightWeight", AnimatorControllerParameterType.Float);
+            c0.AddParameter(PatternParam, AnimatorControllerParameterType.Int);
+            c0.AddParameter(SelectParam, AnimatorControllerParameterType.Int);
+
+            BuildLayer(ctx);
+            EditorUtility.SetDirty(c0);
+            AssetDatabase.SaveAssets();
+
+            setup.generated = c0;
+            BuildMa(ctx);
+            return $"表情 {clips.Count} 個で作りました（Write Defaults {(ctx.wd ? "ON" : "OFF")}、遷移 {setup.transition:0.##} 秒）。保存先: {ctx.folder}";
+        }
+
+        public static IEnumerable<AnimationClip> AllClips(KaihenFaceSetup s)
+        {
+            var list = new List<AnimationClip>();
+            foreach (var p in s.patterns)
+            {
+                list.Add(p.idle);
+                list.AddRange(p.right);
+                if (s.separateHands) list.AddRange(p.left);
+                list.AddRange(p.combos.Select(c => c.clip));
+            }
+            list.AddRange(s.menuFaces.Select(m => m.clip));
+            return list.Where(c => c != null).Distinct();
+        }
+
+        /// <summary>
+        /// Write Defaults OFF のときは、どの表情も全部のプロパティを持っていないと前の表情が残る。
+        /// 足りないプロパティを「普段の値」で埋めたコピーを作る（元のアニメーションは変えない）。
+        /// </summary>
+        static AnimationClip Filled(Ctx ctx, AnimationClip src)
+        {
+            if (src == null) return ctx.defaultClip;
+            if (ctx.wd) return src;
+            if (ctx.filled.TryGetValue(src, out var f)) return f;
+            // 同じ名前の別アニメーションと混ざらないよう、元ファイルの ID を少し付ける
+            var guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(src));
+            f = MakeClip(ctx, src.name + (string.IsNullOrEmpty(guid) ? "" : "_" + guid.Substring(0, 6)), src);
+            ctx.filled[src] = f;
+            return f;
+        }
+
+        static AnimationClip MakeClip(Ctx ctx, string name, AnimationClip src)
+        {
+            var clip = new AnimationClip { name = name };
+            var have = new HashSet<EditorCurveBinding>();
+            if (src != null)
+            {
+                foreach (var b in AnimationUtility.GetCurveBindings(src))
+                {
+                    AnimationUtility.SetEditorCurve(clip, b, AnimationUtility.GetEditorCurve(src, b));
+                    have.Add(b);
+                }
+                foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(src))
+                    AnimationUtility.SetObjectReferenceCurve(clip, b, AnimationUtility.GetObjectReferenceCurve(src, b));
+            }
+            foreach (var b in ctx.keys)
+            {
+                if (have.Contains(b)) continue;
+                float v = ctx.defaults[b];
+                AnimationUtility.SetEditorCurve(clip, b, new AnimationCurve(new Keyframe(0, v), new Keyframe(1f / 60f, v)));
+            }
+            string p = ctx.folder + "/Clips/" + KitUtil.SafeFileName(name) + ".anim";
+            var exist = AssetDatabase.LoadAssetAtPath<AnimationClip>(p);
+            if (exist != null)
+            {
+                EditorUtility.CopySerialized(clip, exist);
+                exist.name = Path.GetFileNameWithoutExtension(p);
+                UnityEngine.Object.DestroyImmediate(clip);
+                EditorUtility.SetDirty(exist);
+                return exist;
+            }
+            AssetDatabase.CreateAsset(clip, p);
+            return clip;
+        }
+
+        // ───── レイヤー ─────
+        struct Cond
+        {
+            public string p;
+            public AnimatorConditionMode m;
+            public float v;
+            public Cond(string p, AnimatorConditionMode m, float v) { this.p = p; this.m = m; this.v = v; }
+        }
+
+        static void BuildLayer(Ctx ctx)
+        {
+            var s = ctx.setup;
+            var sm = new AnimatorStateMachine { name = "Kaihen Face", hideFlags = HideFlags.HideInHierarchy };
+            AssetDatabase.AddObjectToAsset(sm, ctx.ctrl);
+            ctx.ctrl.AddLayer(new AnimatorControllerLayer { name = "Kaihen Face", stateMachine = sm, defaultWeight = 1f });
+
+            var states = new Dictionary<string, AnimatorState>();
+            int col = 0;
+            AnimatorState StateFor(string key, string label, Func<Motion> motion, bool isIdle, int row)
+            {
+                if (states.TryGetValue(key, out var st)) return st;
+                st = sm.AddState(label, new Vector3(300 + 250 * (col / 12), 60 * (col % 12), 0));
+                col++;
+                st.motion = motion();
+                st.writeDefaultValues = ctx.wd;
+                if (s.stopBlink)
+                {
+                    var tc = st.AddStateMachineBehaviour<VRCAnimatorTrackingControl>();
+                    var mode = isIdle ? VRC_AnimatorTrackingControl.TrackingType.Tracking : VRC_AnimatorTrackingControl.TrackingType.Animation;
+                    tc.trackingEyes = mode;
+                }
+                states[key] = st;
+                return st;
+            }
+
+            void AnyTo(AnimatorState dst, IEnumerable<Cond> conds)
+            {
+                var t = sm.AddAnyStateTransition(dst);
+                t.hasExitTime = false;
+                t.hasFixedDuration = true;
+                t.duration = Mathf.Max(0f, s.transition);
+                t.canTransitionToSelf = false;
+                t.interruptionSource = TransitionInterruptionSource.None;
+                foreach (var c in conds) t.AddCondition(c.m, c.v, c.p);
+            }
+
+            // 最初の状態（何もしていないとき）
+            var entry = StateFor("default", "Default", () => Filled(ctx, s.patterns.Count > 0 ? s.patterns[0].idle : null), true, 0);
+            sm.defaultState = entry;
+
+            // メニューで選んだ表情（いちばん優先）
+            for (int k = 0; k < s.menuFaces.Count; k++)
+            {
+                var mf = s.menuFaces[k];
+                if (mf.clip == null) continue;
+                var st = StateFor("menu:" + k, "Menu " + (k + 1) + " " + mf.name, () => Filled(ctx, mf.clip), false, k);
+                AnyTo(st, new[] { new Cond(SelectParam, AnimatorConditionMode.Equals, k + 1) });
+            }
+
+            string P = s.handPriority == 0 ? "GestureRight" : "GestureLeft";   // 優先する手
+            string S = s.handPriority == 0 ? "GestureLeft" : "GestureRight";
+            bool multi = s.patterns.Count > 1;
+            bool hasMenu = s.menuFaces.Any(m => m.clip != null);
+
+            for (int pi = 0; pi < s.patterns.Count; pi++)
+            {
+                var pat = s.patterns[pi];
+                var baseConds = new List<Cond>();
+                if (multi) baseConds.Add(new Cond(PatternParam, AnimatorConditionMode.Equals, pi));
+                if (hasMenu) baseConds.Add(new Cond(SelectParam, AnimatorConditionMode.Equals, 0));
+
+                AnimationClip ClipFor(string hand, int g)
+                {
+                    if (g < 1 || g > 7) return null;
+                    if (!s.separateHands) return pat.right[g];
+                    return hand == "GestureRight" ? pat.right[g] : pat.left[g];
+                }
+
+                Motion MotionFor(string hand, int g, AnimationClip clip)
+                {
+                    var filled = Filled(ctx, clip);
+                    if (g != 1 || !s.fistWeight) return filled;
+                    // Fist は握り具合（トリガー）で強さが変わる
+                    var bt = new BlendTree
+                    {
+                        name = "Fist " + hand,
+                        blendType = BlendTreeType.Simple1D,
+                        blendParameter = hand + "Weight",
+                        useAutomaticThresholds = false,
+                        hideFlags = HideFlags.HideInHierarchy,
+                    };
+                    AssetDatabase.AddObjectToAsset(bt, ctx.ctrl);
+                    bt.AddChild(Filled(ctx, pat.idle), 0f);
+                    bt.AddChild(filled, 1f);
+                    return bt;
+                }
+
+                AnimatorState GestureState(string hand, int g, AnimationClip clip)
+                {
+                    // 同じ表情なら同じ状態を使う（左右を持ち替えても表情が切り替わらない）。Fist の握り具合は手ごとに分ける
+                    string key = "p" + pi + ":" + clip.GetInstanceID() + (g == 1 && s.fistWeight ? ":fist" + hand : "");
+                    string label = (multi ? pat.name + " " : "") + (hand == "GestureRight" ? "R " : "L ") + GestureShort[g] + " " + clip.name;
+                    return StateFor(key, label, () => MotionFor(hand, g, clip), false, g);
+                }
+
+                var combos = pat.combos.Where(c => c.clip != null && c.left >= 1 && c.left <= 7 && c.right >= 1 && c.right <= 7).ToList();
+                int PVal(KaihenFaceSetup.Combo c) => P == "GestureRight" ? c.right : c.left;
+                int SVal(KaihenFaceSetup.Combo c) => P == "GestureRight" ? c.left : c.right;
+
+                // 1) 両手の組み合わせ
+                foreach (var c in combos)
+                {
+                    var st = StateFor("p" + pi + ":combo:" + c.clip.GetInstanceID(), (multi ? pat.name + " " : "") + "LR " + GestureShort[c.left] + "+" + GestureShort[c.right] + " " + c.clip.name,
+                        () => Filled(ctx, c.clip), false, 0);
+                    AnyTo(st, baseConds.Concat(new[]
+                    {
+                        new Cond("GestureLeft", AnimatorConditionMode.Equals, c.left),
+                        new Cond("GestureRight", AnimatorConditionMode.Equals, c.right),
+                    }));
+                }
+
+                // 2) 優先する手
+                var pFall = new List<int> { 0 }; // 優先する手がこの値なら、もう片方の手を見る
+                for (int g = 1; g <= 7; g++)
+                {
+                    var clip = ClipFor(P, g);
+                    if (clip == null)
+                    {
+                        pFall.Add(g);
+                        continue;
+                    }
+                    var conds = baseConds.Concat(new[] { new Cond(P, AnimatorConditionMode.Equals, g) }).ToList();
+                    foreach (var c in combos.Where(c => PVal(c) == g))
+                        conds.Add(new Cond(S, AnimatorConditionMode.NotEqual, SVal(c)));
+                    AnyTo(GestureState(P, g, clip), conds);
+                }
+
+                // 3) もう片方の手（優先する手が何もしていないか、表情の無いジェスチャーのとき）
+                var sFall = new List<int> { 0 };
+                for (int g = 1; g <= 7; g++)
+                {
+                    var clip = ClipFor(S, g);
+                    if (clip == null)
+                    {
+                        sFall.Add(g);
+                        continue;
+                    }
+                    foreach (var pv in pFall)
+                    {
+                        if (combos.Any(c => PVal(c) == pv && SVal(c) == g)) continue;
+                        AnyTo(GestureState(S, g, clip), baseConds.Concat(new[]
+                        {
+                            new Cond(P, AnimatorConditionMode.Equals, pv),
+                            new Cond(S, AnimatorConditionMode.Equals, g),
+                        }));
+                    }
+                }
+
+                // 4) どちらの手も表情なし → いつもの顔
+                var idle = pi == 0 ? entry : StateFor("p" + pi + ":idle", pat.name + " Idle", () => Filled(ctx, pat.idle), true, 0);
+                foreach (var pv in pFall)
+                    foreach (var sv in sFall)
+                    {
+                        if (combos.Any(c => PVal(c) == pv && SVal(c) == sv)) continue;
+                        AnyTo(idle, baseConds.Concat(new[]
+                        {
+                            new Cond(P, AnimatorConditionMode.Equals, pv),
+                            new Cond(S, AnimatorConditionMode.Equals, sv),
+                        }));
+                    }
+            }
+        }
+
+        // ───── MA の部品（メニュー・パラメータ・FX への合体） ─────
+        static void BuildMa(Ctx ctx)
+        {
+            var s = ctx.setup;
+            var root = s.gameObject;
+
+            var merge = root.GetComponent<ModularAvatarMergeAnimator>() ?? Undo.AddComponent<ModularAvatarMergeAnimator>(root);
+            Undo.RecordObject(merge, "表情アニメーター");
+            merge.animator = ctx.ctrl;
+            merge.layerType = VRCAvatarDescriptor.AnimLayerType.FX;
+            merge.pathMode = MergeAnimatorPathMode.Absolute;
+            merge.deleteAttachedAnimator = true;
+            merge.matchAvatarWriteDefaults = false;
+            merge.layerPriority = 100; // 元の FX の表情より後（上書きする側）
+            EditorUtility.SetDirty(merge);
+
+            var prm = root.GetComponent<ModularAvatarParameters>() ?? Undo.AddComponent<ModularAvatarParameters>(root);
+            Undo.RecordObject(prm, "表情アニメーター");
+            prm.parameters = new List<ParameterConfig>();
+            if (s.patterns.Count > 1)
+                prm.parameters.Add(new ParameterConfig
+                {
+                    nameOrPrefix = PatternParam, syncType = ParameterSyncType.Int, saved = true, defaultValue = 0, hasExplicitDefaultValue = true,
+                });
+            if (s.menuFaces.Any(m => m.clip != null))
+                prm.parameters.Add(new ParameterConfig
+                {
+                    nameOrPrefix = SelectParam, syncType = ParameterSyncType.Int, saved = false, defaultValue = 0, hasExplicitDefaultValue = true,
+                });
+            EditorUtility.SetDirty(prm);
+
+            // メニュー（作り直す）
+            var old = root.transform.Find("Menu");
+            if (old != null) Undo.DestroyObjectImmediate(old.gameObject);
+            bool needPatternMenu = s.patterns.Count > 1;
+            bool needFaceMenu = s.menuFaces.Any(m => m.clip != null);
+            if (!needPatternMenu && !needFaceMenu) return;
+
+            var top = new GameObject("Menu");
+            Undo.RegisterCreatedObjectUndo(top, "表情アニメーター");
+            top.transform.SetParent(root.transform, false);
+            top.AddComponent<ModularAvatarMenuInstaller>();
+            var topItem = top.AddComponent<ModularAvatarMenuItem>();
+            topItem.label = s.menuName;
+            topItem.MenuSource = SubmenuSource.Children;
+            topItem.Control = new Ctl { name = s.menuName, type = Ctl.ControlType.SubMenu };
+
+            GameObject Sub(Transform parent, string name)
+            {
+                var g = new GameObject(name);
+                g.transform.SetParent(parent, false);
+                var mi = g.AddComponent<ModularAvatarMenuItem>();
+                mi.label = name;
+                mi.MenuSource = SubmenuSource.Children;
+                mi.Control = new Ctl { name = name, type = Ctl.ControlType.SubMenu };
+                return g;
+            }
+
+            void Toggle(Transform parent, string name, string param, int value, Texture2D icon, bool isDefault)
+            {
+                var g = new GameObject(name);
+                g.transform.SetParent(parent, false);
+                var mi = g.AddComponent<ModularAvatarMenuItem>();
+                mi.label = name;
+                mi.isSynced = true;
+                mi.isSaved = param == PatternParam;
+                mi.isDefault = isDefault;
+                mi.Control = new Ctl
+                {
+                    name = name, type = Ctl.ControlType.Toggle, value = value, icon = icon,
+                    parameter = new Ctl.Parameter { name = param },
+                };
+            }
+
+            if (needFaceMenu)
+            {
+                var faces = needPatternMenu ? Sub(top.transform, "表情を選ぶ").transform : top.transform;
+                for (int k = 0; k < s.menuFaces.Count; k++)
+                    if (s.menuFaces[k].clip != null)
+                        Toggle(faces, string.IsNullOrEmpty(s.menuFaces[k].name) ? s.menuFaces[k].clip.name : s.menuFaces[k].name,
+                            SelectParam, k + 1, s.menuFaces[k].icon, false);
+            }
+            if (needPatternMenu)
+            {
+                var pats = needFaceMenu ? Sub(top.transform, "パターン").transform : top.transform;
+                for (int i = 0; i < s.patterns.Count; i++)
+                    Toggle(pats, s.patterns[i].name, PatternParam, i, s.patterns[i].icon, i == 0);
+            }
+        }
+
+        // ───── 顔アイコン ─────
+        /// <summary>clip を当てた顔を撮る（シーンは変えない）</summary>
+        public static Texture2D CaptureFace(GameObject avatar, AnimationClip clip, int size = 256)
+        {
+            var anim = avatar.GetComponent<Animator>();
+            var head = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
+            if (head == null || clip == null) return null;
+            bool started = false;
+            try
+            {
+                if (!AnimationMode.InAnimationMode())
+                {
+                    AnimationMode.StartAnimationMode();
+                    started = true;
+                }
+                AnimationMode.BeginSampling();
+                AnimationMode.SampleAnimationClip(avatar, clip, 0f);
+                AnimationMode.EndSampling();
+                var renderers = avatar.GetComponentsInChildren<Renderer>(false);
+                var fwd = avatar.transform.forward;
+                var focus = head.position + avatar.transform.up * 0.06f;
+                return KitUtil.Capture(renderers, focus, fwd, 0.5f, 22f, size, new Color(0.16f, 0.16f, 0.19f, 1f));
+            }
+            finally
+            {
+                if (started) AnimationMode.StopAnimationMode();
+            }
+        }
+    }
+}
+#endif
