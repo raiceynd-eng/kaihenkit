@@ -248,6 +248,10 @@ namespace KaihenKit.Outfit
             public string param;
             public ModularAvatarMenuItem item;
             public bool initial;
+            public GameObject outfit;          // どの衣装のトグルか（アバター直下の子）
+            public string part;                // パーツ名（表示用）
+            public bool master;                // 「全部」トグル
+            public List<GameObject> targets = new List<GameObject>();
         }
 
         class Coord
@@ -272,14 +276,49 @@ namespace KaihenKit.Outfit
             foreach (var item in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
             {
                 if (item.Control == null || item.Control.type != VRCExpressionsMenu.Control.ControlType.Toggle) continue;
-                if (item.GetComponent<ModularAvatarObjectToggle>() == null) continue;
+                var tog = item.GetComponent<ModularAvatarObjectToggle>();
+                if (tog == null) continue;
                 if (item.transform.parent != null && item.transform.parent.name == CoordsName) continue;
                 string param = item.Control.parameter?.name;
                 if (string.IsNullOrEmpty(param)) continue;
                 if (coordRows.Any(r => r.param == param)) continue;
-                string parent = item.transform.parent != null ? item.transform.parent.name.Replace(GeneratedName, "") : "";
-                coordRows.Add(new ToggleRow { label = parent + " / " + item.name, param = param, item = item, initial = item.isDefault });
+                var row = new ToggleRow { param = param, item = item, initial = item.isDefault };
+                row.targets = (tog.Objects ?? new List<ToggledObject>()).Select(o => o.Object?.Get(tog)).Where(g => g != null).ToList();
+                // 衣装 = トグルで切り替える物の、アバター直下の親
+                var t0 = row.targets.FirstOrDefault();
+                if (t0 != null)
+                {
+                    var t = t0.transform;
+                    while (t.parent != null && t.parent != avatar.transform) t = t.parent;
+                    row.outfit = t.parent == avatar.transform ? t.gameObject : null;
+                }
+                string holder = item.transform.parent != null ? item.transform.parent.name.Replace(GeneratedName, "") : "";
+                row.master = row.outfit != null && row.targets.Contains(row.outfit);
+                row.part = row.master ? "全部（衣装ごと）" : (string.IsNullOrEmpty(item.Control.name) ? item.name : item.Control.name);
+                row.label = (row.outfit != null ? row.outfit.name : holder) + " / " + row.part;
+                coordRows.Add(row);
             }
+            // 衣装ごと → 「全部」 → パーツ名の順に並べる
+            coordRows = coordRows.OrderBy(r => r.outfit != null ? r.outfit.transform.GetSiblingIndex() : 9999)
+                .ThenByDescending(r => r.master).ThenBy(r => r.part).ToList();
+        }
+
+        /// <summary>衣装の中で、トグルがまだ無いパーツ（表示物のある直下の子）</summary>
+        List<GameObject> PartsWithoutToggle(GameObject outfit)
+        {
+            var toggled = new HashSet<GameObject>(coordRows.Where(r => r.outfit == outfit).SelectMany(r => r.targets));
+            if (toggled.Contains(outfit)) toggled.Remove(outfit);
+            var result = new List<GameObject>();
+            foreach (Transform c in outfit.transform)
+            {
+                if (c.CompareTag("EditorOnly")) continue;
+                if (c.GetComponentsInChildren<Renderer>(true).Length == 0) continue;
+                if (c.GetComponent<ModularAvatarMergeArmature>() != null) continue; // 骨
+                // そのパーツ自身か、その中の物にトグルがあれば OK
+                if (toggled.Any(g => g == c.gameObject || g.transform.IsChildOf(c) || c.IsChildOf(g.transform))) continue;
+                result.Add(c.gameObject);
+            }
+            return result;
         }
 
         void LoadCoords()
@@ -303,74 +342,209 @@ namespace KaihenKit.Outfit
             }
         }
 
+        int coordSel;
+        Dictionary<GameObject, bool> coordPreview; // シーンで見る：元の表示状態
+
         void DrawCoordTab()
         {
             Section("コーデ（まとめて着替えるボタン）",
-                "アバターにある衣装トグルを組み合わせて「コーデ」として保存し、メニューのボタン1つで切り替えられるようにします。\n" +
-                "複数の衣装をまたいで組み合わせられます。トグルは先に「トグル」タブなどで作っておいてください。");
+                "衣装のパーツを組み合わせて「コーデ」として保存し、メニューのボタン1つで着替えられるようにします。\n" +
+                "いくつもの衣装をまたいで組み合わせられます。パーツのトグルは先に「トグル」タブで作っておいてください。");
 
             if (coordLoadedFor != avatar) LoadCoords();
+            if (coordRows.Count == 0)
+            {
+                Need("このアバターに、衣装のトグルが見つかりません。先に「トグル」タブで作ってください。");
+                return;
+            }
 
+            // ── コーデの選択（タブ） ──
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("＋ コーデを追加（今の初期状態から）", GUILayout.Height(24)))
+                if (coords.Count > 0)
+                {
+                    coordSel = Mathf.Clamp(coordSel, 0, coords.Count - 1);
+                    int ns = GUILayout.Toolbar(coordSel, coords.Select((c, i) => (i + 1) + ". " + c.name).ToArray(), GUILayout.Height(22));
+                    if (ns != coordSel)
+                    {
+                        coordSel = ns;
+                        if (coordPreview != null) ApplyCoordPreview();
+                    }
+                }
+                else GUILayout.Label("まだコーデがありません", EditorStyles.centeredGreyMiniLabel, GUILayout.Height(22));
+                if (GUILayout.Button(new GUIContent("＋", "新しいコーデ（今の初期状態から）"), GUILayout.Width(26), GUILayout.Height(22)))
                 {
                     var c = new Coord { name = "コーデ" + (coords.Count + 1) };
                     foreach (var r in coordRows) c.values[r.param] = r.initial;
                     coords.Add(c);
+                    coordSel = coords.Count - 1;
                 }
-                if (GUILayout.Button("読み直す", GUILayout.Width(70), GUILayout.Height(24))) LoadCoords();
+                if (GUILayout.Button(new GUIContent("読み直す", "保存してあるコーデを読み直します（保存していない変更は消えます）"), GUILayout.Width(64), GUILayout.Height(22)))
+                {
+                    EndCoordPreview();
+                    LoadCoords();
+                }
             }
-
-            if (coordRows.Count == 0)
+            if (coords.Count == 0)
             {
-                Need("このアバターに、パラメータ名の付いた衣装トグルが見つかりません。");
+                EditorGUILayout.HelpBox("「＋」でコーデを追加してください。", MessageType.Info);
                 return;
             }
-
-            coordScroll = EditorGUILayout.BeginScrollView(coordScroll, GUILayout.MinHeight(120));
-            const float colW = 74f;
+            var cur = coords[coordSel];
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label("トグル ＼ コーデ", EditorStyles.miniBoldLabel, GUILayout.Width(200));
-                for (int c = 0; c < coords.Count; c++)
+                GUILayout.Label("名前", GUILayout.Width(30));
+                cur.name = EditorGUILayout.TextField(cur.name);
+                if (GUILayout.Button(new GUIContent("複製", "このコーデをコピーして新しいコーデを作ります"), EditorStyles.miniButtonLeft, GUILayout.Width(40)))
                 {
-                    using (new EditorGUILayout.VerticalScope(GUILayout.Width(colW)))
+                    coords.Add(new Coord { name = cur.name + " コピー", values = new Dictionary<string, bool>(cur.values) });
+                    coordSel = coords.Count - 1;
+                    GUIUtility.ExitGUI();
+                }
+                if (GUILayout.Button(new GUIContent("消す", "このコーデを消します"), EditorStyles.miniButtonRight, GUILayout.Width(40)))
+                {
+                    coords.RemoveAt(coordSel);
+                    coordSel = Mathf.Max(0, coordSel - 1);
+                    GUIUtility.ExitGUI();
+                }
+            }
+
+            // ── 衣装ごとにパーツを並べる ──
+            coordScroll = EditorGUILayout.BeginScrollView(coordScroll, GUILayout.MinHeight(160));
+            bool changed = false;
+            foreach (var group in coordRows.GroupBy(r => r.outfit))
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    var rows = group.ToList();
+                    var master = rows.FirstOrDefault(r => r.master);
+                    int on = rows.Count(r => !r.master && Get(cur, r));
+                    int total = rows.Count(r => !r.master);
+                    using (new EditorGUILayout.HorizontalScope())
                     {
-                        coords[c].name = EditorGUILayout.TextField(coords[c].name, GUILayout.Width(colW));
-                        using (new EditorGUILayout.HorizontalScope())
+                        string title = group.Key != null ? group.Key.name : "（衣装が分からないトグル）";
+                        GUILayout.Label(new GUIContent(title, title), EditorStyles.boldLabel, GUILayout.MinWidth(60));
+                        GUILayout.FlexibleSpace();
+                        if (total > 0) GUILayout.Label($"{on} / {total} パーツ", EditorStyles.miniLabel);
+                        if (GUILayout.Button("全部着る", EditorStyles.miniButtonLeft, GUILayout.Width(56)))
                         {
-                            if (GUILayout.Button("全ON", EditorStyles.miniButtonLeft)) foreach (var r in coordRows) coords[c].values[r.param] = true;
-                            if (GUILayout.Button("×", EditorStyles.miniButtonRight, GUILayout.Width(20))) { coords.RemoveAt(c); GUIUtility.ExitGUI(); }
+                            rows.ForEach(r => cur.values[r.param] = true);
+                            changed = true;
                         }
+                        if (GUILayout.Button("脱ぐ", EditorStyles.miniButtonRight, GUILayout.Width(40)))
+                        {
+                            rows.ForEach(r => cur.values[r.param] = false);
+                            changed = true;
+                        }
+                    }
+                    if (master != null && !Get(cur, master))
+                        GUILayout.Label("「全部（衣装ごと）」が OFF なので、この衣装は表示されません。", EditorStyles.wordWrappedMiniLabel);
+
+                    // パーツのボタン（ON は色付き）。幅に合わせて折り返す
+                    float maxW = position.width - 50f, x = 0f;
+                    EditorGUILayout.BeginHorizontal();
+                    foreach (var r in rows)
+                    {
+                        bool v = Get(cur, r);
+                        var content = new GUIContent((v ? "✔ " : "　 ") + r.part, r.item.Control?.icon, r.param);
+                        var style = new GUIStyle(GUI.skin.button) { alignment = TextAnchor.MiddleLeft, imagePosition = ImagePosition.ImageLeft, fixedHeight = 28 };
+                        style.normal.textColor = v ? Color.white : new Color(0.65f, 0.65f, 0.65f);
+                        float w = Mathf.Min(maxW, style.CalcSize(new GUIContent(content.text)).x + (content.image != null ? 28f : 0f) + 8f);
+                        if (x > 0 && x + w > maxW)
+                        {
+                            EditorGUILayout.EndHorizontal();
+                            EditorGUILayout.BeginHorizontal();
+                            x = 0f;
+                        }
+                        x += w + 4f;
+                        var bg = GUI.backgroundColor;
+                        if (v) GUI.backgroundColor = r.master ? new Color(0.45f, 0.65f, 1f) : new Color(0.4f, 0.85f, 0.5f);
+                        if (GUILayout.Button(content, style, GUILayout.Width(w), GUILayout.Height(28)))
+                        {
+                            cur.values[r.param] = !v;
+                            changed = true;
+                        }
+                        GUI.backgroundColor = bg;
+                    }
+                    EditorGUILayout.EndHorizontal();
+
+                    // トグルが無いパーツの案内
+                    if (group.Key != null)
+                    {
+                        var missing = PartsWithoutToggle(group.Key);
+                        if (missing.Count > 0)
+                            EditorGUILayout.HelpBox("トグルが無いパーツ: " + string.Join("、", missing.Select(m => m.name)) +
+                                                    "\nコーデで切り替えたいときは、「トグル」タブで作り直してください。", MessageType.None);
                     }
                 }
             }
-            int i = 0;
-            foreach (var r in coordRows)
-            {
-                var rect = EditorGUILayout.BeginHorizontal();
-                if (i++ % 2 == 0) EditorGUI.DrawRect(rect, new Color(0, 0, 0, 0.06f));
-                GUILayout.Label(new GUIContent(r.label, r.param), GUILayout.Width(200));
-                foreach (var c in coords)
-                {
-                    bool v;
-                    if (!c.values.TryGetValue(r.param, out v)) v = r.initial;
-                    c.values[r.param] = GUILayout.Toggle(v, "", GUILayout.Width(colW));
-                }
-                EditorGUILayout.EndHorizontal();
-            }
             EditorGUILayout.EndScrollView();
+            if (changed && coordPreview != null) ApplyCoordPreview();
+
+            // ── シーンで見る ──
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                bool pv = coordPreview != null;
+                bool npv = GUILayout.Toggle(pv, new GUIContent(pv ? "👀 シーンで見ています（押すと元に戻す）" : "👀 シーンで見る", "選んでいるコーデの着こなしを、シーンのアバターで確認します。元の表示状態には戻せます"), GUI.skin.button, GUILayout.Height(24));
+                if (npv != pv)
+                {
+                    if (npv) ApplyCoordPreview();
+                    else EndCoordPreview();
+                }
+            }
 
             bool exists = avatar.transform.Find(CoordsName) != null;
             ExistingLine(exists, "コーデ");
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUI.DisabledScope(coords.Count == 0))
-                    if (BigButton(exists ? "コーデを作り直す" : "コーデを作成")) Run("コーデ作成", GenerateCoords);
+                if (BigButton(exists ? "コーデを作り直す" : "コーデを作成"))
+                {
+                    EndCoordPreview();
+                    Run("コーデ作成", GenerateCoords);
+                }
                 using (new EditorGUI.DisabledScope(!exists))
-                    if (DeleteButton()) Run("コーデ削除", DeleteCoords);
+                    if (DeleteButton())
+                    {
+                        EndCoordPreview();
+                        Run("コーデ削除", DeleteCoords);
+                    }
             }
+        }
+
+        static bool Get(Coord c, ToggleRow r) => c.values.TryGetValue(r.param, out var v) ? v : r.initial;
+
+        /// <summary>選んでいるコーデのとおりに、シーンのパーツを表示・非表示にする（元の状態は覚えておく）</summary>
+        void ApplyCoordPreview()
+        {
+            if (coords.Count == 0) return;
+            var cur = coords[Mathf.Clamp(coordSel, 0, coords.Count - 1)];
+            if (coordPreview == null) coordPreview = new Dictionary<GameObject, bool>();
+            // パーツ → 衣装ごと（「全部」）の順に当てる
+            foreach (var r in coordRows.OrderBy(r => r.master))
+            {
+                var tog = r.item.GetComponent<ModularAvatarObjectToggle>();
+                bool on = Get(cur, r);
+                foreach (var o in tog.Objects)
+                {
+                    var g = o.Object?.Get(tog);
+                    if (g == null) continue;
+                    if (!coordPreview.ContainsKey(g)) coordPreview[g] = g.activeSelf;
+                    // メニュー ON のときの状態：Inverted でなければ o.Active、Inverted なら元の状態
+                    bool active = tog.Inverted ? (on ? coordPreview[g] : o.Active) : (on ? o.Active : coordPreview[g]);
+                    if (r.master && !on) active = false;
+                    g.SetActive(active);
+                }
+            }
+            SceneView.RepaintAll();
+        }
+
+        void EndCoordPreview()
+        {
+            if (coordPreview == null) return;
+            foreach (var kv in coordPreview)
+                if (kv.Key != null) kv.Key.SetActive(kv.Value);
+            coordPreview = null;
+            SceneView.RepaintAll();
         }
 
         string GenerateCoords()
