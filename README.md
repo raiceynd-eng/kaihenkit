@@ -18,6 +18,16 @@ https://raw.githubusercontent.com/raiceynd-eng/kaihenkit/main/index.json
 
 更新があると VCC の Manage Project に更新ボタンが出ます。
 
+### ワンクリックで追加
+
+VCC（または vcc:// リンクに対応した ALCOM）が入っていれば、次のリンクを開くだけで追加画面が出ます。
+
+`vcc://vpm/addRepo?url=https://raw.githubusercontent.com/raiceynd-eng/kaihenkit/main/index.json`
+
+### ALCOM の場合
+
+左のメニューの「パッケージ」（Packages）を開き、リポジトリの管理画面で「リポジトリを追加」から上の URL を貼り付けます。あとは VCC と同じく、プロジェクトの管理画面で「改変キット (KaihenKit)」を追加します。
+
 以前 zip で受け取って User Packages に登録していた場合は、その登録を外してから上の手順で追加してください。
 
 ## 必要なもの
