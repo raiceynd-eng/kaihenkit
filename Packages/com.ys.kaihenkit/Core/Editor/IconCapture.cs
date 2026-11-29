@@ -117,7 +117,10 @@ namespace KaihenKit.Core
                     {
                         if (smr.sharedMesh == null) continue;
                         mesh = new Mesh { name = "KaihenKitIconBake" };
-                        smr.BakeMesh(mesh, true);
+                        // useScale=false：拡大縮小をかけた「見たままの大きさ」で固める。
+                        // true にすると Transform の Scale で割った形になり、Scale が 1 でない髪などが
+                        // 大きさ・位置ずれして飛んで見える（顔は Scale 1 のことが多いので気づきにくい）
+                        smr.BakeMesh(mesh, false);
                         mesh.RecalculateBounds(); // 固めた形で範囲を測り直す（元の Bounds がずれていても消えないように）
                         meshes.Add(mesh);
                         m = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
