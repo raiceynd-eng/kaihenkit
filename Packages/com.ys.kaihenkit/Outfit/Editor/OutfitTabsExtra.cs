@@ -511,6 +511,8 @@ namespace KaihenKit.Outfit
             }
         }
 
+        void OnDisable() => EndCoordPreview();
+
         static bool Get(Coord c, ToggleRow r) => c.values.TryGetValue(r.param, out var v) ? v : r.initial;
 
         /// <summary>選んでいるコーデのとおりに、シーンのパーツを表示・非表示にする（元の状態は覚えておく）</summary>

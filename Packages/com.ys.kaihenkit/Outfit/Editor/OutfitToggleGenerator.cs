@@ -102,6 +102,7 @@ namespace KaihenKit.Outfit
             }
             else
             {
+                if (tab != 4 && coordPreview != null) EndCoordPreview(); // コーデ以外のタブでは元の表示に戻す
                 switch (tab)
                 {
                     case 0: DrawToggleTab(); break;
