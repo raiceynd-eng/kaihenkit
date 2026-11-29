@@ -290,6 +290,12 @@ namespace KaihenKit.Expression
                     GUILayout.Label(_sel.name, EditorStyles.boldLabel);
                     GUILayout.FlexibleSpace();
                     if (GUILayout.Button("顔を戻す", EditorStyles.miniButton)) StopPreview();
+                    if (GUILayout.Button(new GUIContent("ワークベンチで直す", "この表情のシェイプキーを表情ワークベンチに読み込んで、調整・別名保存できます"), EditorStyles.miniButton))
+                    {
+                        var clip = _sel;
+                        StopPreview();
+                        ExpressionWorkbench.OpenWith(_avatar, clip);
+                    }
                     if (GUILayout.Button("Project で選択", EditorStyles.miniButton))
                     {
                         Selection.activeObject = _sel;

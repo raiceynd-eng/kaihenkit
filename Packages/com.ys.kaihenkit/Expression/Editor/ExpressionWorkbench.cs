@@ -24,6 +24,8 @@ namespace KaihenKit.Expression
 
         GameObject _avatar;
         SkinnedMeshRenderer _face;
+        AnimationClip _loadClip;
+        bool _loadAdd;
         float[] _base;
         int _group = 4;
         string _filter = "";
@@ -48,6 +50,19 @@ namespace KaihenKit.Expression
             w.titleContent = new GUIContent("表情ワークベンチ");
             w.minSize = new Vector2(520, 360);
             if (w._avatar == null) w.SetAvatar(KitUtil.GuessAvatar());
+        }
+
+        /// <summary>アバターとアニメーションを指定して開き、そのシェイプキーを読み込む（フェイスビューアーから）</summary>
+        public static void OpenWith(GameObject avatar, AnimationClip clip)
+        {
+            Open();
+            var w = GetWindow<ExpressionWorkbench>();
+            if (avatar != null && w._avatar != avatar) w.SetAvatar(avatar);
+            if (w._face != null && w._base != null)
+            {
+                w._loadClip = clip;
+                w.LoadFromClip(clip, false);
+            }
         }
 
         void OnEnable()
@@ -172,6 +187,7 @@ namespace KaihenKit.Expression
                 if (GUILayout.Button("基準に戻す")) ResetToBase();
                 if (GUILayout.Button(new GUIContent("今の顔を基準にする", "まばたき用などで最初から値が入っているキーを、基準として扱います"))) TakeBase();
             }
+            DrawLoadFromClip();
 
             var mesh = _face.sharedMesh;
             _scrollL = EditorGUILayout.BeginScrollView(_scrollL);
@@ -363,14 +379,19 @@ namespace KaihenKit.Expression
             ShowNotification(new GUIContent(Path.GetFileName(path) + " を保存しました（" + values.Count + " キー）"));
         }
 
-        Dictionary<string, float> ReadClip(string path)
+        Dictionary<string, float> ReadClip(string path) => ReadClip(AssetDatabase.LoadAssetAtPath<AnimationClip>(path));
+
+        /// <summary>アニメーションの顔のシェイプキーを読む。顔メッシュ宛てのキーがあればそれだけ、無ければ全メッシュ分</summary>
+        Dictionary<string, float> ReadClip(AnimationClip clip)
         {
             var result = new Dictionary<string, float>();
-            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
             if (clip == null) return result;
-            foreach (var b in AnimationUtility.GetCurveBindings(clip))
+            var all = AnimationUtility.GetCurveBindings(clip)
+                .Where(b => b.type == typeof(SkinnedMeshRenderer) && b.propertyName.StartsWith("blendShape.")).ToList();
+            string facePath = _face != null && _avatar != null ? KitUtil.RelativePath(_face.transform, _avatar.transform) : null;
+            if (facePath != null && all.Any(b => b.path == facePath)) all = all.Where(b => b.path == facePath).ToList();
+            foreach (var b in all)
             {
-                if (b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.")) continue;
                 var c = AnimationUtility.GetEditorCurve(clip, b);
                 if (c == null) continue;
                 result[b.propertyName.Substring("blendShape.".Length)] = c.Evaluate(0f);
@@ -386,6 +407,58 @@ namespace KaihenKit.Expression
             {
                 int idx = mesh.GetBlendShapeIndex(kv.Key);
                 if (idx >= 0) _face.SetBlendShapeWeight(idx, kv.Value);
+            }
+        }
+
+        /// <summary>どこにあるアニメーションでも、そのシェイプキーを今の顔に読み込む（add = 今の顔に足す）</summary>
+        void LoadFromClip(AnimationClip clip, bool add)
+        {
+            if (clip == null || _face == null) return;
+            var values = ReadClip(clip);
+            var mesh = _face.sharedMesh;
+            var missing = values.Keys.Where(k => mesh.GetBlendShapeIndex(k) < 0).ToList();
+            Undo.RecordObject(_face, "アニメーションから読み込み");
+            if (add)
+            {
+                foreach (var kv in values)
+                {
+                    int idx = mesh.GetBlendShapeIndex(kv.Key);
+                    if (idx >= 0) _face.SetBlendShapeWeight(idx, kv.Value);
+                }
+            }
+            else ApplyValues(values);
+            _clipName = clip.name;
+            // 保存先フォルダの中のアニメーションなら上書き保存の対象にする。外の物（ショップの物など）は上書きしない
+            string path = AssetDatabase.GetAssetPath(clip);
+            _loaded = path.StartsWith(_folder + "/") ? path : null;
+            var msg = clip.name + " から " + (values.Count - missing.Count) + " 個のシェイプキーを読み込みました";
+            if (missing.Count > 0)
+            {
+                msg += "（この顔に無いもの " + missing.Count + " 個は飛ばしました）";
+                Debug.Log("[表情ワークベンチ] 顔に無いシェイプキー: " + string.Join(", ", missing));
+            }
+            ShowNotification(new GUIContent(msg));
+        }
+
+        void DrawLoadFromClip()
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label("アニメーションから読み込む", EditorStyles.miniBoldLabel, GUILayout.Width(150));
+                    _loadAdd = GUILayout.Toolbar(_loadAdd ? 1 : 0, new[] { "置き換え", "今の顔に足す" }, EditorStyles.miniButton) == 1;
+                }
+                var r = GUILayoutUtility.GetRect(0, 26, GUILayout.ExpandWidth(true));
+                EditorGUI.BeginChangeCheck();
+                var clip = (AnimationClip)EditorGUI.ObjectField(r, _loadClip, typeof(AnimationClip), false);
+                if (EditorGUI.EndChangeCheck() && clip != null)
+                {
+                    _loadClip = clip;
+                    LoadFromClip(clip, _loadAdd);
+                }
+                GUILayout.Label("表情アニメーション（ショップの物やフェイスビューアーからも）をここへドラッグすると、そのシェイプキーがスライダーに入ります。直して別名で保存できます。",
+                    EditorStyles.wordWrappedMiniLabel);
             }
         }
 
