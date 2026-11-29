@@ -203,6 +203,8 @@ namespace KaihenKit.Outfit
                 }
             }
 
+            DrawLinked();
+
             var existing = FindToggleHolders();
             ExistingLine(existing.Count > 0, "トグル");
 
@@ -427,6 +429,7 @@ namespace KaihenKit.Outfit
                 if (eo) continue;
                 parts.Add(new Part { go = g, label = g.name });
             }
+            RefreshLinked();
         }
 
         static bool IsGenerated(Transform t) => t.name.EndsWith(GeneratedName) || t.name == BodyShapesName;
@@ -523,13 +526,18 @@ namespace KaihenKit.Outfit
             var used = new HashSet<string>();
             int n = 0;
             if (addMaster && !rootIsAvatar) { CreateToggle(root.transform, "全部", outfitRoot, used); n++; }
-            foreach (var p in parts.Where(p => p.enabled && p.go != null)) { CreateToggle(root.transform, p.label, p.go, used); n++; }
+            foreach (var p in parts.Where(p => p.enabled && p.go != null))
+            {
+                var extras = LinkedFor(p);
+                CreateToggle(root.transform, p.label, p.go, used, extras);
+                n++;
+            }
 
             Selection.activeGameObject = root;
             return $"衣装トグルを {n}個 作成しました（{holderName}）";
         }
 
-        void CreateToggle(Transform parent, string label, GameObject target, HashSet<string> used)
+        void CreateToggle(Transform parent, string label, GameObject target, HashSet<string> used, List<GameObject> extras = null)
         {
             var go = new GameObject(label);
             Undo.RegisterCreatedObjectUndo(go, "衣装トグル作成");
@@ -557,6 +565,20 @@ namespace KaihenKit.Outfit
             reference.Set(target);
             var toggle = Undo.AddComponent<ModularAvatarObjectToggle>(go);
             toggle.Objects = new List<ToggledObject> { new ToggledObject { Object = reference, Active = !visible } };
+            // 連動させる MA の部品（Mesh Cutter など）も、パーツと一緒に ON/OFF する
+            if (extras != null)
+                foreach (var e in extras.Where(e => e != null && e != target))
+                {
+                    if (e.activeSelf != visible)
+                    {
+                        // シーン上の状態をパーツに合わせる（パーツが非表示なのにカットだけ効いている、を防ぐ）
+                        Undo.RecordObject(e, "衣装トグル作成");
+                        e.SetActive(visible);
+                    }
+                    var er = new AvatarObjectReference();
+                    er.Set(e);
+                    toggle.Objects.Add(new ToggledObject { Object = er, Active = !visible });
+                }
             toggle.Inverted = visible;
 
             EditorUtility.SetDirty(item);

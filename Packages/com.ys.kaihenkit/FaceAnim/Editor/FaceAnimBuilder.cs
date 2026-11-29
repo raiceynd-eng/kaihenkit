@@ -530,25 +530,15 @@ namespace KaihenKit.FaceAnim
         /// <summary>clip を当てた顔を撮る（シーンは変えない）</summary>
         public static Texture2D CaptureFace(GameObject avatar, AnimationClip clip, int size = 256)
         {
-            var anim = avatar.GetComponent<Animator>();
-            var head = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
-            if (head == null || clip == null) return null;
-            bool started = false;
+            if (avatar == null || clip == null) return null;
             try
             {
-                if (!AnimationMode.InAnimationMode())
-                {
-                    AnimationMode.StartAnimationMode();
-                    started = true;
-                }
-                AnimationMode.BeginSampling();
-                AnimationMode.SampleAnimationClip(avatar, clip, 0f);
-                AnimationMode.EndSampling();
+                FacePose.Apply(avatar, clip);
                 return IconCapture.CaptureFace(avatar, size, new Color(0.16f, 0.16f, 0.19f, 1f));
             }
             finally
             {
-                if (started) AnimationMode.StopAnimationMode();
+                FacePose.Stop();
             }
         }
     }

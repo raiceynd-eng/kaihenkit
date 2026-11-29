@@ -62,19 +62,14 @@ namespace KaihenKit.FaceAnim
                 StopPreview();
                 return;
             }
-            if (!AnimationMode.InAnimationMode()) AnimationMode.StartAnimationMode();
-            AnimationMode.BeginSampling();
-            AnimationMode.SampleAnimationClip(_avatar, clip, 0f);
-            AnimationMode.EndSampling();
+            FacePose.Apply(_avatar, clip);
             _previewing = clip;
-            SceneView.RepaintAll();
         }
 
         void StopPreview()
         {
-            if (_previewing != null && AnimationMode.InAnimationMode()) AnimationMode.StopAnimationMode();
+            if (_previewing != null) FacePose.Stop();
             _previewing = null;
-            SceneView.RepaintAll();
         }
 
         bool ClipField(string label, ref AnimationClip clip, float labelW = 120f)

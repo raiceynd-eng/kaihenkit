@@ -116,49 +116,28 @@ namespace KaihenKit.Expression
         void Preview(AnimationClip clip)
         {
             if (_avatar == null || clip == null) return;
-            if (!AnimationMode.InAnimationMode()) AnimationMode.StartAnimationMode();
-            AnimationMode.BeginSampling();
-            AnimationMode.SampleAnimationClip(_avatar, clip, 0f);
-            AnimationMode.EndSampling();
+            FacePose.Apply(_avatar, clip);
             _previewing = clip;
-            SceneView.RepaintAll();
         }
 
         void StopPreview()
         {
-            if (_previewing != null && AnimationMode.InAnimationMode()) AnimationMode.StopAnimationMode();
+            if (_previewing != null) FacePose.Stop();
             _previewing = null;
-            SceneView.RepaintAll();
         }
 
         Texture2D Thumb(AnimationClip clip)
         {
-            var anim = _avatar.GetComponent<Animator>();
-            var head = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
-            if (head == null) return null;
-            bool started = false;
             try
             {
-                if (!AnimationMode.InAnimationMode())
-                {
-                    AnimationMode.StartAnimationMode();
-                    started = true;
-                }
-                AnimationMode.BeginSampling();
-                AnimationMode.SampleAnimationClip(_avatar, clip, 0f);
-                AnimationMode.EndSampling();
+                FacePose.Apply(_avatar, clip);
                 return IconCapture.CaptureFace(_avatar, 160, new Color(0.16f, 0.16f, 0.19f, 1f));
             }
             finally
             {
-                if (started) AnimationMode.StopAnimationMode();
-                else if (_previewing != null)
-                {
-                    // 見ている表情に戻す
-                    AnimationMode.BeginSampling();
-                    AnimationMode.SampleAnimationClip(_avatar, _previewing, 0f);
-                    AnimationMode.EndSampling();
-                }
+                // 見ている表情に戻す（見ていなければ元の顔に）
+                if (_previewing != null) FacePose.Apply(_avatar, _previewing);
+                else FacePose.Stop();
             }
         }
 
