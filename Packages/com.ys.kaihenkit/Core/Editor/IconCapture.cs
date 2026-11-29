@@ -1,0 +1,320 @@
+// メニューアイコン用の撮影（パーツだけを、ぴったり・きれいに写す）
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace KaihenKit.Core
+{
+    public static class IconCapture
+    {
+        public enum Angle
+        {
+            Auto,      // いちばん形が分かる向きを自動で選ぶ
+            Front,     // 正面（少し上から）
+            Diagonal,  // 斜め前
+            Side,      // 横
+            Back,      // 後ろ
+        }
+
+        public class Options
+        {
+            public Angle angle = Angle.Auto;
+            public bool outline = true;          // 暗い服がメニューの背景に埋もれないよう、薄い縁取りを付ける
+            public Color outlineColor = new Color(1f, 1f, 1f, 0.85f);
+            public int size = 256;
+            public float margin = 0.06f;         // 端の余白（割合）
+        }
+
+        const int Layer = 31;
+
+        /// <summary>
+        /// renderers だけを写したアイコンを作る。avatarRoot はアバターの向き（正面）を決めるのに使う。
+        /// ・服（SkinnedMesh）は今のポーズ・シェイプキーで固めてから写すので、表示した直後でも崩れない
+        /// ・カメラは平行投影で、パーツがちょうど収まる大きさにする
+        /// ・背景を黒と白で2回撮って透明度を計算する（シェーダーの書くアルファに頼らない）
+        /// </summary>
+        public static Texture2D Capture(IEnumerable<Renderer> renderers, Transform avatarRoot, Options opt = null)
+        {
+            opt = opt ?? new Options();
+            var temps = new List<GameObject>();
+            var meshes = new List<Mesh>();
+            GameObject lightGo = null;
+            try
+            {
+                // 1) 撮影用の複製（固めたメッシュ）を作る
+                var verts = new List<Vector3>();
+                foreach (var r in renderers.Where(r => r != null && r.enabled))
+                {
+                    Mesh mesh = null;
+                    Matrix4x4 m;
+                    var smr = r as SkinnedMeshRenderer;
+                    if (smr != null)
+                    {
+                        if (smr.sharedMesh == null) continue;
+                        mesh = new Mesh { name = "KaihenKitIconBake" };
+                        smr.BakeMesh(mesh, true);
+                        meshes.Add(mesh);
+                        m = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
+                    }
+                    else if (r is MeshRenderer)
+                    {
+                        var mf = r.GetComponent<MeshFilter>();
+                        if (mf == null || mf.sharedMesh == null) continue;
+                        mesh = mf.sharedMesh;
+                        m = r.transform.localToWorldMatrix;
+                    }
+                    else continue;
+
+                    var go = new GameObject("KaihenKitIconPart") { hideFlags = HideFlags.HideAndDontSave, layer = Layer };
+                    go.transform.position = m.GetColumn(3);
+                    go.transform.rotation = m.rotation;
+                    go.transform.localScale = m.lossyScale;
+                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    var mr = go.AddComponent<MeshRenderer>();
+                    mr.sharedMaterials = r.sharedMaterials;
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    mr.receiveShadows = false;
+                    mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+                    mr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+                    temps.Add(go);
+
+                    var vs = mesh.vertices;
+                    int step = Mathf.Max(1, vs.Length / 20000); // 大きいメッシュは間引いて範囲を測る
+                    for (int i = 0; i < vs.Length; i += step) verts.Add(m.MultiplyPoint3x4(vs[i]));
+                }
+                if (temps.Count == 0 || verts.Count == 0) return null;
+
+                // 2) ライト（このアイコン撮影の層だけを照らす）
+                lightGo = new GameObject("KaihenKitIconLight") { hideFlags = HideFlags.HideAndDontSave };
+                var light = lightGo.AddComponent<Light>();
+                light.type = LightType.Directional;
+                light.intensity = 1.0f;
+                light.color = Color.white;
+                light.shadows = LightShadows.None;
+                light.cullingMask = 1 << Layer;
+
+                // 3) 向きを決める
+                var root = avatarRoot != null ? avatarRoot : temps[0].transform;
+                Vector3 Dir(Angle a)
+                {
+                    Vector3 local;
+                    switch (a)
+                    {
+                        case Angle.Diagonal: local = new Vector3(0.6f, 0.25f, 0.8f); break;
+                        case Angle.Side: local = new Vector3(1f, 0.15f, 0.05f); break;
+                        case Angle.Back: local = new Vector3(0f, 0.2f, -1f); break;
+                        default: local = new Vector3(0f, 0.2f, 1f); break;
+                    }
+                    return root.TransformDirection(local).normalized;
+                }
+
+                Vector3 dir;
+                if (opt.angle == Angle.Auto)
+                {
+                    // 小さく撮ってみて、写る面積がいちばん大きい向きを選ぶ（正面を少しひいき）
+                    var cands = new[] { Angle.Front, Angle.Diagonal, Angle.Side, Angle.Back };
+                    var bias = new[] { 1.15f, 1.08f, 1.0f, 0.9f };
+                    float best = -1f;
+                    dir = Dir(Angle.Front);
+                    for (int i = 0; i < cands.Length; i++)
+                    {
+                        var d = Dir(cands[i]);
+                        var px = Render(verts, d, root.up, 64, opt.margin, light);
+                        float score = Coverage(px) * bias[i];
+                        if (score > best)
+                        {
+                            best = score;
+                            dir = d;
+                        }
+                    }
+                }
+                else dir = Dir(opt.angle);
+
+                // 4) 本番：2倍の大きさで撮って縮める（ふちのギザギザを減らす）
+                var big = Render(verts, dir, root.up, opt.size * 2, opt.margin, light);
+                var px2 = Downsample(big, opt.size * 2);
+                if (opt.outline) px2 = AddOutline(px2, opt.size, opt.outlineColor, Mathf.Max(1, opt.size / 128));
+                var tex = new Texture2D(opt.size, opt.size, TextureFormat.RGBA32, false);
+                tex.SetPixels(px2);
+                tex.Apply();
+                return tex;
+            }
+            finally
+            {
+                foreach (var g in temps) UnityEngine.Object.DestroyImmediate(g);
+                foreach (var m in meshes) UnityEngine.Object.DestroyImmediate(m);
+                if (lightGo != null) UnityEngine.Object.DestroyImmediate(lightGo);
+            }
+        }
+
+        /// <summary>dir 方向から平行投影で撮る。黒背景と白背景の差から透明度を出す</summary>
+        static Color[] Render(List<Vector3> verts, Vector3 dir, Vector3 up, int size, float margin, Light light)
+        {
+            if (Mathf.Abs(Vector3.Dot(dir, up)) > 0.98f) up = Vector3.forward;
+            var rot = Quaternion.LookRotation(-dir, up);
+            var inv = Quaternion.Inverse(rot);
+            Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
+            foreach (var v in verts)
+            {
+                var p = inv * v;
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
+            }
+            var centerCam = (min + max) * 0.5f;
+            float half = Mathf.Max(max.x - min.x, max.y - min.y, 0.01f) * 0.5f * (1f + margin * 2f);
+            float depth = Mathf.Max(max.z - min.z, 0.01f);
+
+            var camGo = new GameObject("KaihenKitIconCamera") { hideFlags = HideFlags.HideAndDontSave };
+            var cam = camGo.AddComponent<Camera>();
+            var rt = RenderTexture.GetTemporary(size, size, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            rt.antiAliasing = 1;
+            var prev = RenderTexture.active;
+            try
+            {
+                cam.enabled = false;
+                cam.orthographic = true;
+                cam.orthographicSize = half;
+                cam.cullingMask = 1 << Layer;
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.allowHDR = false;
+                cam.allowMSAA = false;
+                cam.transform.rotation = rot;
+                cam.transform.position = rot * new Vector3(centerCam.x, centerCam.y, min.z - 1f);
+                cam.nearClipPlane = 0.01f;
+                cam.farClipPlane = depth + 2f;
+                cam.targetTexture = rt;
+                // 光は撮る方向の左上から当てる（光の向き＝進む方向）
+                light.transform.rotation = Quaternion.LookRotation(-dir + rot * new Vector3(0.3f, -0.4f, 0f), up);
+
+                var black = Shot(cam, rt, size, new Color(0, 0, 0, 1));
+                var white = Shot(cam, rt, size, new Color(1, 1, 1, 1));
+                var outPx = new Color[black.Length];
+                for (int i = 0; i < black.Length; i++)
+                {
+                    var b = black[i];
+                    var w = white[i];
+                    float a = 1f - ((w.r - b.r) + (w.g - b.g) + (w.b - b.b)) / 3f;
+                    a = Mathf.Clamp01(a);
+                    outPx[i] = a > 0.002f
+                        ? new Color(Mathf.Clamp01(b.r / a), Mathf.Clamp01(b.g / a), Mathf.Clamp01(b.b / a), a)
+                        : new Color(0, 0, 0, 0);
+                }
+                return outPx;
+            }
+            finally
+            {
+                cam.targetTexture = null;
+                RenderTexture.active = prev;
+                RenderTexture.ReleaseTemporary(rt);
+                UnityEngine.Object.DestroyImmediate(camGo);
+            }
+        }
+
+        static Color[] Shot(Camera cam, RenderTexture rt, int size, Color bg)
+        {
+            cam.backgroundColor = bg;
+            cam.Render();
+            RenderTexture.active = rt;
+            var t = new Texture2D(size, size, TextureFormat.RGBA32, false, false);
+            t.ReadPixels(new Rect(0, 0, size, size), 0, 0);
+            t.Apply();
+            var px = t.GetPixels();
+            UnityEngine.Object.DestroyImmediate(t);
+            return px;
+        }
+
+        static float Coverage(Color[] px)
+        {
+            if (px.Length == 0) return 0f;
+            int n = 0;
+            foreach (var c in px)
+                if (c.a > 0.5f) n++;
+            return n / (float)px.Length;
+        }
+
+        static Color[] Downsample(Color[] src, int srcSize)
+        {
+            int s = srcSize / 2;
+            var dst = new Color[s * s];
+            for (int y = 0; y < s; y++)
+            for (int x = 0; x < s; x++)
+            {
+                // 透明度で重みを付けて平均（ふちが黒くにじまないように）
+                float r = 0, g = 0, b = 0, a = 0;
+                for (int dy = 0; dy < 2; dy++)
+                for (int dx = 0; dx < 2; dx++)
+                {
+                    var c = src[(y * 2 + dy) * srcSize + x * 2 + dx];
+                    r += c.r * c.a;
+                    g += c.g * c.a;
+                    b += c.b * c.a;
+                    a += c.a;
+                }
+                dst[y * s + x] = a > 0 ? new Color(r / a, g / a, b / a, a / 4f) : new Color(0, 0, 0, 0);
+            }
+            return dst;
+        }
+
+        /// <summary>形のまわりに縁取りを付ける（画像の下に敷く）</summary>
+        static Color[] AddOutline(Color[] px, int size, Color col, int radius)
+        {
+            var ring = new float[px.Length];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float m = 0f;
+                for (int dy = -radius; dy <= radius; dy++)
+                for (int dx = -radius; dx <= radius; dx++)
+                {
+                    if (dx * dx + dy * dy > radius * radius + radius) continue;
+                    int xx = x + dx, yy = y + dy;
+                    if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
+                    m = Mathf.Max(m, px[yy * size + xx].a);
+                }
+                ring[y * size + x] = m;
+            }
+            var outPx = new Color[px.Length];
+            for (int i = 0; i < px.Length; i++)
+            {
+                var top = px[i];
+                float ba = ring[i] * col.a;
+                float a = top.a + ba * (1f - top.a);
+                if (a <= 0f)
+                {
+                    outPx[i] = new Color(0, 0, 0, 0);
+                    continue;
+                }
+                outPx[i] = new Color(
+                    (top.r * top.a + col.r * ba * (1f - top.a)) / a,
+                    (top.g * top.a + col.g * ba * (1f - top.a)) / a,
+                    (top.b * top.a + col.b * ba * (1f - top.a)) / a,
+                    a);
+            }
+            return outPx;
+        }
+
+        /// <summary>同じ名前のファイルがあれば上書き保存する（撮り直すたびに増えないように）</summary>
+        public static string SaveOverwrite(Texture2D tex, string folder, string name)
+        {
+            KitUtil.EnsureFolder(folder);
+            string path = folder + "/" + KitUtil.SafeFileName(name) + ".png";
+            System.IO.File.WriteAllBytes(path, tex.EncodeToPNG());
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (imp != null)
+            {
+                bool dirty = false;
+                if (!imp.alphaIsTransparency) { imp.alphaIsTransparency = true; dirty = true; }
+                if (imp.mipmapEnabled) { imp.mipmapEnabled = false; dirty = true; }
+                if (imp.maxTextureSize != 256) { imp.maxTextureSize = 256; dirty = true; }
+                if (imp.textureCompression != TextureImporterCompression.Compressed) { imp.textureCompression = TextureImporterCompression.Compressed; dirty = true; }
+                if (dirty) imp.SaveAndReimport();
+            }
+            return path;
+        }
+    }
+}
+#endif

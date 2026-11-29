@@ -11,6 +11,8 @@ using VRC.SDK3.Avatars.Components;
 using VRC.SDK3.Avatars.ScriptableObjects;
 using VRC.SDKBase;
 
+using KitIcon = KaihenKit.Core.IconCapture;
+
 namespace KaihenKit.Outfit
 {
     public partial class OutfitToggleGeneratorWindow
@@ -482,23 +484,51 @@ namespace KaihenKit.Outfit
 
         // ═════════════════════════ メニューアイコン撮影 ═════════════════════════
 
+        static readonly string[] AngleNames = { "自動", "正面", "斜め前", "横", "後ろ" };
+        const string IconAngleKey = "KaihenKit.Icon.Angle", IconOutlineKey = "KaihenKit.Icon.Outline";
+
+        static KitIcon.Options IconOptions() => new KitIcon.Options
+        {
+            angle = (KitIcon.Angle)EditorPrefs.GetInt(IconAngleKey, 0),
+            outline = EditorPrefs.GetBool(IconOutlineKey, true),
+        };
+
+        /// <summary>撮影の設定（向き・縁取り）</summary>
+        void DrawIconOptions()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label("向き", GUILayout.Width(30));
+                int a = EditorPrefs.GetInt(IconAngleKey, 0);
+                int na = GUILayout.Toolbar(a, AngleNames, EditorStyles.miniButton);
+                if (na != a) EditorPrefs.SetInt(IconAngleKey, na);
+                bool o = EditorPrefs.GetBool(IconOutlineKey, true);
+                bool no = GUILayout.Toggle(o, new GUIContent("縁取り", "暗い色の服がメニューの背景に埋もれないよう、白い縁を付けます"), EditorStyles.miniButton, GUILayout.Width(52));
+                if (no != o) EditorPrefs.SetBool(IconOutlineKey, no);
+            }
+        }
+
         string CaptureIcons()
         {
             var holders = FindToggleHolders();
             if (holders.Count == 0) return "トグルがまだありません";
             string folder = $"{GeneratedDir}/Icons/{SafeFileName(avatar.name)}";
-            int n = 0;
-            foreach (var h in holders)
+            var opt = IconOptions();
+            int n = 0, skipped = 0;
+            try
             {
-                foreach (var toggle in h.GetComponentsInChildren<ModularAvatarObjectToggle>(true))
+                var all = holders.SelectMany(h => h.GetComponentsInChildren<ModularAvatarObjectToggle>(true).Select(t => (h, t))).ToList();
+                for (int i = 0; i < all.Count; i++)
                 {
+                    var (h, toggle) = all[i];
                     var item = toggle.GetComponent<ModularAvatarMenuItem>();
                     if (item == null || toggle.Objects == null) continue;
+                    if (EditorUtility.DisplayCancelableProgressBar("アイコン撮影", item.name, i / (float)all.Count)) break;
                     var targets = toggle.Objects.Select(o => o.Object?.Get(toggle)).Where(g => g != null).ToList();
-                    if (targets.Count == 0) continue;
-                    var tex = CaptureObjects(targets);
-                    if (tex == null) continue;
-                    string p = KitUtil.SavePng(tex, folder, h.name + "_" + item.name);
+                    if (targets.Count == 0) { skipped++; continue; }
+                    var tex = CaptureObjects(targets, opt);
+                    if (tex == null) { skipped++; continue; }
+                    string p = KitIcon.SaveOverwrite(tex, folder, h.name + "_" + item.name);
                     DestroyImmediate(tex);
                     Undo.RecordObject(item, "アイコン撮影");
                     item.Control.icon = AssetDatabase.LoadAssetAtPath<Texture2D>(p);
@@ -506,12 +536,16 @@ namespace KaihenKit.Outfit
                     n++;
                 }
             }
-            return $"アイコンを {n}個 撮影して設定しました（{folder}）";
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+            }
+            return $"アイコンを {n}個 撮影して設定しました（{folder}）" + (skipped > 0 ? $"　写す物が無いトグル {skipped}個は飛ばしました" : "");
         }
 
-        Texture2D CaptureObjects(List<GameObject> targets)
+        Texture2D CaptureObjects(List<GameObject> targets, KitIcon.Options opt)
         {
-            // 非表示のパーツも写るよう、一時的に表示する
+            // 非表示のパーツも写るよう、一時的に表示する（ON にしたときの見た目で撮る）
             var changed = new List<GameObject>();
             try
             {
@@ -522,9 +556,9 @@ namespace KaihenKit.Outfit
                             tr.gameObject.SetActive(true);
                             changed.Add(tr.gameObject);
                         }
-                var renderers = targets.SelectMany(t => t.GetComponentsInChildren<Renderer>(false)).Distinct().ToList();
-                var forward = avatar.transform.forward;
-                return KitUtil.CaptureFit(renderers, forward + Vector3.up * 0.15f, 256);
+                var renderers = targets.SelectMany(t => t.GetComponentsInChildren<Renderer>(false))
+                    .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer).Distinct().ToList();
+                return KitIcon.Capture(renderers, avatar.transform, opt);
             }
             finally
             {

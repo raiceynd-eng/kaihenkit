@@ -215,6 +215,7 @@ namespace KaihenKit.Outfit
             }
             using (new EditorGUI.DisabledScope(existing.Count == 0))
             {
+                DrawIconOptions();
                 if (GUILayout.Button(new GUIContent("📷 メニューアイコンを撮影して設定", "各トグルのパーツを撮影して、メニューのアイコンにします"), GUILayout.Height(24)))
                     Run("アイコン撮影", CaptureIcons);
             }
