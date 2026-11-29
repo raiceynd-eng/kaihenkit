@@ -2972,6 +2972,7 @@ namespace KaihenKit.Catalog
                 string rel = p.Length > root.Length ? p.Substring(root.Length) : Path.GetFileName(p);
                 _avOf[p] = Avatars.MatchAll(rel);
             }
+            foreach (var list in _content) FillByFolders(list);
             foreach (var list in _content) FillByPosition(list, root);
             if (_avFilterAuto) _avFilter = "";
 
@@ -3017,6 +3018,81 @@ namespace KaihenKit.Catalog
             "other", "others", "option", "options", "parts", "acc", "accessory", "for", "ver", "type", "color", "colors",
             "共通", "素体", "本体", "衣装", "対応", "用",
         };
+
+        static readonly HashSet<string> ColorWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "black", "white", "red", "blue", "pink", "green", "yellow", "purple", "orange", "brown", "gray", "grey", "navy",
+            "beige", "gold", "silver", "cream", "mint", "lavender", "khaki", "wine", "ivory", "default", "normal", "color", "col",
+            "黒", "白", "赤", "青", "ピンク", "緑", "黄", "紫", "茶", "灰", "紺", "金", "銀", "ブラック", "ホワイト", "レッド", "ブルー",
+            "グリーン", "イエロー", "パープル", "ブラウン", "グレー", "ネイビー", "ベージュ", "カラー", "通常",
+        };
+
+        /// <summary>「Karin対応」「for_Karin」「Karin用」→「Karin」</summary>
+        static string CleanAvatarLabel(string s)
+        {
+            s = Regex.Replace(s, @"^(for[_\- ]?|対応[_\- ]?)", "", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, @"[_\- ]?(対応|用|向け|版|ver\.?\d*)$", "", RegexOptions.IgnoreCase);
+            return s.Trim(' ', '_', '-');
+        }
+
+        static bool LooksLikeColor(string s)
+        {
+            var t = s.Split(TokSep, StringSplitOptions.RemoveEmptyEntries);
+            return t.Length > 0 && t.Any(x => ColorWords.Contains(x) || Regex.IsMatch(x, @"^(col|color|c)?\d{1,2}$", RegexOptions.IgnoreCase));
+        }
+
+        /// <summary>
+        /// 「ショップ/Prefab/アバター名/色名.prefab」の形を見つける。
+        /// 同じ親の下に並ぶフォルダが、中に同じ名前のファイル（色違いなど）を持っていたら、フォルダ名をアバター名とみなす。
+        /// </summary>
+        void FillByFolders(List<string> items)
+        {
+            var byParent = items.GroupBy(p => Path.GetDirectoryName(p)?.Replace('\\', '/') ?? "")
+                .ToDictionary(g => g.Key, g => g.ToList());
+            foreach (var sib in byParent.Keys.GroupBy(d => Path.GetDirectoryName(d)?.Replace('\\', '/') ?? ""))
+            {
+                var dirs = sib.ToList();
+                if (dirs.Count < 2) continue;
+                // ファイル名からフォルダ名（アバター名）を取り除いて比べる: Karin/Karin_Black と Rusk/Rusk_Black → どちらも "black"
+                Func<string, string, string> strip = (file, dir) =>
+                {
+                    string f = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
+                    foreach (var w in new[] { Path.GetFileName(dir), CleanAvatarLabel(Path.GetFileName(dir)) })
+                        if (w.Length >= 2) f = f.Replace(w.ToLowerInvariant(), "");
+                    return string.Join("_", f.Split(TokSep, StringSplitOptions.RemoveEmptyEntries));
+                };
+                var names = dirs.ToDictionary(d => d, d => new HashSet<string>(byParent[d].Select(p => strip(p, d))));
+                // 2つ以上のフォルダに出てくるファイル名の割合
+                var count = new Dictionary<string, int>();
+                foreach (var set in names.Values)
+                    foreach (var n in set) count[n] = (count.TryGetValue(n, out var c) ? c : 0) + 1;
+                double avg = names.Values.Average(x => x.Count);
+                int shared = count.Count(kv => kv.Value >= 2);
+                if (avg <= 0 || shared / avg < 0.5) continue;
+
+                var labels = dirs.ToDictionary(d => d, d => CleanAvatarLabel(Path.GetFileName(d)));
+                // フォルダ名が色や「Prefab」などなら、アバターの分け方ではない
+                if (labels.Values.Count(l => l.Length < 2 || GenericTok.Contains(l) || LooksLikeColor(l)) * 2 >= dirs.Count) continue;
+                // 中のファイル名の方がアバター名なら、フォルダは色分けの方
+                // （ファイル名に、フォルダとは別のアバター名が入っている）
+                bool filesNameOtherAvatar = dirs.Any(d =>
+                {
+                    var own = Avatars.MatchAll(Path.GetFileName(d));
+                    return byParent[d].Any(p => Avatars.MatchAll(Path.GetFileName(p)).Any(a => !own.Contains(a)));
+                });
+                if (filesNameOtherAvatar) continue;
+
+                foreach (var d in dirs)
+                {
+                    var l = labels[d];
+                    if (l.Length < 2 || GenericTok.Contains(l) || LooksLikeColor(l)) continue;
+                    var known = Avatars.MatchAll(l);
+                    string label = known.Count == 1 ? known[0] : l;
+                    foreach (var p in byParent[d])
+                        if (_avOf[p].Count == 0 || (_avOf[p].Count == 1 && _avOf[p][0] == label)) _avOf[p] = new List<string> { label };
+                }
+            }
+        }
 
         /// <summary>
         /// 対応表に無いアバター用のファイルを推測で埋める。
@@ -3078,6 +3154,8 @@ namespace KaihenKit.Catalog
                     string t = toks[ti];
                     if (t.Length < 2 || GenericTok.Contains(t) || t.All(char.IsDigit) || Regex.IsMatch(t, @"^v?\d+(\.\d+)*$", RegexOptions.IgnoreCase)) break;
                     // 既に分かっているアバター名の表記揺れなら、そちらに寄せる
+                    t = CleanAvatarLabel(t);
+                    if (t.Length < 2 || LooksLikeColor(t)) break;
                     string label = known.FirstOrDefault(x => string.Equals(x, t, StringComparison.OrdinalIgnoreCase)) ?? t;
                     _avOf[p] = new List<string> { label };
                     break;
