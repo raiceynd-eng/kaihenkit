@@ -41,6 +41,7 @@ namespace KaihenKit.FaceAnim
         {
             StopPreview();
             ClearBlinkThumbs();
+            _snapFor = null;
             _avatar = a != null ? KitUtil.FindAvatarRoot(a) ?? a : null;
             _setup = null;
             if (_avatar == null) return;

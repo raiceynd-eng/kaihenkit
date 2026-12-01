@@ -35,6 +35,41 @@ namespace KaihenKit.FaceAnim
             return Mathf.Max(BaseClosed(clip, mesh, shape), c);
         }
 
+        // 画面を開いたときの、まばたきの設定（「開いたときに戻す」用）
+        KaihenFaceSetup _snapFor;
+        int _snapMode;
+        string _snapShape;
+        List<KaihenFaceSetup.BlinkLimit> _snapLimits;
+
+        void TakeBlinkSnapshot(KaihenFaceSetup s)
+        {
+            if (_snapFor == s) return;
+            _snapFor = s;
+            _snapMode = s.blinkMode;
+            _snapShape = s.blinkShape;
+            _snapLimits = s.blinkLimits.Where(x => x != null).Select(x => new KaihenFaceSetup.BlinkLimit { clip = x.clip, max = x.max, off = x.off }).ToList();
+        }
+
+        bool BlinkChangedSinceOpen(KaihenFaceSetup s)
+        {
+            if (_snapFor != s) return false;
+            if (s.blinkMode != _snapMode || s.blinkShape != _snapShape) return true;
+            var cur = s.blinkLimits.Where(x => x != null).ToList();
+            if (cur.Count != _snapLimits.Count) return true;
+            return cur.Any(c => !_snapLimits.Any(o => o.clip == c.clip && Mathf.Approximately(o.max, c.max) && o.off == c.off));
+        }
+
+        void RestoreBlinkSnapshot(KaihenFaceSetup s)
+        {
+            Undo.RecordObject(s, "まばたきを開いたときに戻す");
+            s.blinkMode = _snapMode;
+            s.blinkShape = _snapShape;
+            s.blinkLimits = _snapLimits.Select(x => new KaihenFaceSetup.BlinkLimit { clip = x.clip, max = x.max, off = x.off }).ToList();
+            EditorUtility.SetDirty(s);
+            ClearBlinkThumbs();
+            RefreshBlinkPreview();
+        }
+
         void ClearBlinkThumbs()
         {
             _closure.Clear();
@@ -48,6 +83,7 @@ namespace KaihenKit.FaceAnim
         void DrawBlink()
         {
             var s = _setup;
+            TakeBlinkSnapshot(s);
             GUILayout.Space(4);
             EditorGUI.BeginChangeCheck();
             int mode = GUILayout.Toolbar(s.blinkMode, BlinkModes, GUILayout.Height(30));
@@ -122,14 +158,10 @@ namespace KaihenKit.FaceAnim
             {
                 GUILayout.Label("② 表情ごとに、まばたきで閉じる上限を決める", EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button(new GUIContent("全部元に戻す", "どの表情も、まばたきする・上限 100% に戻します"), EditorStyles.miniButton, GUILayout.Width(100)) &&
-                    EditorUtility.DisplayDialog("まばたき", "どの表情も「まばたきする」「上限 100%」に戻しますか？", "戻す", "やめる"))
-                {
-                    Undo.RecordObject(s, "まばたき");
-                    s.blinkLimits.Clear();
-                    EditorUtility.SetDirty(s);
-                    RefreshBlinkPreview();
-                }
+                using (new EditorGUI.DisabledScope(!BlinkChangedSinceOpen(s)))
+                    if (GUILayout.Button(new GUIContent("開いたときに戻す", "この画面を開いてから変えたまばたきの設定を、全部開いたときの状態に戻します"), EditorStyles.miniButton, GUILayout.Width(110)) &&
+                        EditorUtility.DisplayDialog("まばたき", "この画面を開いてから変えたまばたきの設定を、開いたときの状態に戻しますか？", "戻す", "やめる"))
+                        RestoreBlinkSnapshot(s);
             }
             EditorGUILayout.HelpBox("表情で元から閉じている分は自動で引くので、目を閉じた表情ではまばたきしません。\n" +
                                     "左の顔は「その表情でまばたきしたとき」の顔です。まだ潰れていたら、スライダーを下げて、ちょうど閉じた所に合わせてください。\n" +
