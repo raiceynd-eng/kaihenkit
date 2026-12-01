@@ -35,9 +35,28 @@ namespace KaihenKit.FaceAnim
         {
             public AnimationClip clip;
             [Range(0, 1)] public float max = 1f;
+            public bool off;              // この表情ではまばたきしない
         }
 
         public float BlinkMax(AnimationClip clip)
+        {
+            if (clip == null || blinkLimits == null) return 1f;
+            foreach (var b in blinkLimits)
+                if (b != null && b.clip == clip) return b.off ? 0f : Mathf.Clamp01(b.max);
+            return 1f;
+        }
+
+        /// <summary>この表情でまばたきするか（チェックボックス）</summary>
+        public bool BlinkOn(AnimationClip clip)
+        {
+            if (clip == null || blinkLimits == null) return true;
+            foreach (var b in blinkLimits)
+                if (b != null && b.clip == clip) return !b.off;
+            return true;
+        }
+
+        /// <summary>スライダーの値（まばたきしない設定でも、上限の値は残しておく）</summary>
+        public float BlinkSlider(AnimationClip clip)
         {
             if (clip == null || blinkLimits == null) return 1f;
             foreach (var b in blinkLimits)

@@ -122,8 +122,8 @@ namespace KaihenKit.FaceAnim
             {
                 GUILayout.Label("② 表情ごとに、まばたきで閉じる上限を決める", EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button(new GUIContent("全部 100% に戻す", "どの表情も、いつもどおり最後まで閉じるようにします"), EditorStyles.miniButton, GUILayout.Width(100)) &&
-                    EditorUtility.DisplayDialog("まばたき", "どの表情も上限を 100% に戻しますか？", "戻す", "やめる"))
+                if (GUILayout.Button(new GUIContent("全部元に戻す", "どの表情も、まばたきする・上限 100% に戻します"), EditorStyles.miniButton, GUILayout.Width(100)) &&
+                    EditorUtility.DisplayDialog("まばたき", "どの表情も「まばたきする」「上限 100%」に戻しますか？", "戻す", "やめる"))
                 {
                     Undo.RecordObject(s, "まばたき");
                     s.blinkLimits.Clear();
@@ -149,7 +149,8 @@ namespace KaihenKit.FaceAnim
 
         void BlinkRow(KaihenFaceSetup s, AnimationClip clip, List<string> where, SkinnedMeshRenderer mesh, string shape)
         {
-            float cap = s.BlinkMax(clip);
+            bool on = s.BlinkOn(clip);
+            float cap = s.BlinkSlider(clip);
             float base01 = Closed(clip, mesh, shape);
             int capPct = Mathf.RoundToInt(cap * 100);
             using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox, GUILayout.Height(ThumbSize + 6)))
@@ -159,7 +160,7 @@ namespace KaihenKit.FaceAnim
                 if (_blinkThumbs.TryGetValue(clip, out var th) && th.tex != null)
                 {
                     GUI.DrawTexture(rect, th.tex, ScaleMode.ScaleToFit);
-                    if (th.cap != capPct && GUIUtility.hotControl == 0 && !_blinkQueue.Contains(clip)) _blinkQueue.Add(clip);
+                    if (th.cap != Mathf.RoundToInt(s.BlinkMax(clip) * 100) && GUIUtility.hotControl == 0 && !_blinkQueue.Contains(clip)) _blinkQueue.Add(clip);
                 }
                 else
                 {
@@ -172,19 +173,27 @@ namespace KaihenKit.FaceAnim
                 {
                     using (new EditorGUILayout.HorizontalScope())
                     {
+                        EditorGUI.BeginChangeCheck();
+                        bool nOn = EditorGUILayout.ToggleLeft(new GUIContent("まばたきする", "外すと、この表情のあいだはまばたきしません"), on, GUILayout.Width(92));
+                        if (EditorGUI.EndChangeCheck()) SetBlinkOn(s, clip, nOn);
                         GUILayout.Label(clip.name, EditorStyles.boldLabel);
                         GUILayout.FlexibleSpace();
-                        bool on = _previewing == clip && _previewBlink;
+                        bool viewing = _previewing == clip && _previewBlink;
                         var bg = GUI.backgroundColor;
-                        if (on) GUI.backgroundColor = new Color(0.55f, 0.85f, 1f);
-                        if (GUILayout.Button(new GUIContent(on ? "😑 見ている" : "😑", on ? "見るのをやめる" : "この表情でまばたきしたときの顔を、シーンで見る"), EditorStyles.miniButton, GUILayout.Width(on ? 72 : 28)))
+                        if (viewing) GUI.backgroundColor = new Color(0.55f, 0.85f, 1f);
+                        if (GUILayout.Button(new GUIContent(viewing ? "😑 見ている" : "😑", viewing ? "見るのをやめる" : "この表情でまばたきしたときの顔を、シーンで見る"), EditorStyles.miniButton, GUILayout.Width(viewing ? 72 : 28)))
                         {
-                            if (on) StopPreview();
+                            if (viewing) StopPreview();
                             else PreviewBlink(clip);
                         }
                         GUI.backgroundColor = bg;
                     }
                     GUILayout.Label(string.Join("　", where), EditorStyles.miniLabel);
+                    if (!on)
+                    {
+                        GUILayout.Label("この表情のあいだは、まばたきしません", EditorStyles.miniLabel);
+                        return;
+                    }
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         GUILayout.Label("閉じる上限", GUILayout.Width(60));
@@ -207,11 +216,22 @@ namespace KaihenKit.FaceAnim
             }
         }
 
+        void SetBlinkOn(KaihenFaceSetup s, AnimationClip clip, bool on)
+        {
+            Undo.RecordObject(s, "まばたき");
+            var e = s.blinkLimits.FirstOrDefault(x => x != null && x.clip == clip);
+            if (e == null) s.blinkLimits.Add(e = new KaihenFaceSetup.BlinkLimit { clip = clip });
+            e.off = !on;
+            if (!e.off && Mathf.Abs(e.max - 1f) < 1e-4f) s.blinkLimits.Remove(e);
+            EditorUtility.SetDirty(s);
+            if (_previewing == clip && _previewBlink) RefreshBlinkPreview();
+        }
+
         void SetCap(KaihenFaceSetup s, AnimationClip clip, float v)
         {
             Undo.RecordObject(s, "まばたきの上限");
             var e = s.blinkLimits.FirstOrDefault(x => x != null && x.clip == clip);
-            if (Mathf.Abs(v - 1f) < 1e-4f)
+            if (Mathf.Abs(v - 1f) < 1e-4f && (e == null || !e.off))
             {
                 if (e != null) s.blinkLimits.Remove(e);
             }
