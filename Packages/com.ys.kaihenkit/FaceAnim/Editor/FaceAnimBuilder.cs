@@ -203,7 +203,8 @@ namespace KaihenKit.FaceAnim
                 if (b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
                 string n = b.propertyName.Substring(11);
                 if (!eyeSet.Contains(n) && !IsEyeName(n)) continue;
-                float def = AnimationUtility.GetFloatValue(avatar, b, out var dv) ? dv : 0f;
+                // プレビュー中でも、表情を当てる前の元の顔の値と比べる
+                float def = FacePose.OriginalValue(avatar, b, out var dv) ? dv : 0f;
                 var curve = AnimationUtility.GetEditorCurve(clip, b);
                 if (curve != null && curve.keys.Any(k => Mathf.Abs(k.value - def) > 1f)) return true;
             }

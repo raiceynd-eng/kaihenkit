@@ -16,6 +16,34 @@ namespace KaihenKit.Core
         static GameObject s_avatar;
         static AnimationClip s_clip;
         static List<(SkinnedMeshRenderer smr, string shape, float value)> s_extra;
+        static readonly Dictionary<(SkinnedMeshRenderer, int), float> s_orig = new Dictionary<(SkinnedMeshRenderer, int), float>();
+        static readonly Dictionary<(SkinnedMeshRenderer, int), float> s_tempOrig = new Dictionary<(SkinnedMeshRenderer, int), float>();
+
+        /// <summary>
+        /// 表情を当てる前の、元の顔のシェイプキーの値。
+        /// プレビュー中は シーンの値（GetBlendShapeWeight）が表情の値になっているので、元の顔の値が欲しいときはこちらを使う
+        /// </summary>
+        public static float OriginalWeight(SkinnedMeshRenderer smr, int idx)
+        {
+            if (smr == null || idx < 0) return 0f;
+            if (s_tempOrig.TryGetValue((smr, idx), out var t)) return t;
+            if (s_orig.TryGetValue((smr, idx), out var v) && AnimationMode.InAnimationMode(Driver)) return v;
+            return smr.GetBlendShapeWeight(idx);
+        }
+
+        /// <summary>アバターのシェイプキーの、元の顔での値（binding がシェイプキーでなければ false）</summary>
+        public static bool OriginalValue(GameObject avatar, EditorCurveBinding b, out float value)
+        {
+            value = 0f;
+            if (avatar == null || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) return false;
+            var t = string.IsNullOrEmpty(b.path) ? avatar.transform : avatar.transform.Find(b.path);
+            var smr = t != null ? t.GetComponent<SkinnedMeshRenderer>() : null;
+            if (smr == null || smr.sharedMesh == null) return false;
+            int idx = smr.sharedMesh.GetBlendShapeIndex(b.propertyName.Substring(11));
+            if (idx < 0) return false;
+            value = OriginalWeight(smr, idx);
+            return true;
+        }
 
         static AnimationModeDriver Driver
         {
@@ -53,8 +81,10 @@ namespace KaihenKit.Core
             AnimationMode.BeginSampling();
             try
             {
+                s_orig.Clear();
                 foreach (var (smr, idx, value, binding) in Targets(avatar, clip, extra))
                 {
+                    s_orig[(smr, idx)] = smr.GetBlendShapeWeight(idx);
                     var mod = new PropertyModification
                     {
                         target = smr,
@@ -83,6 +113,7 @@ namespace KaihenKit.Core
             s_avatar = null;
             s_clip = null;
             s_extra = null;
+            s_orig.Clear();
             SceneView.RepaintAll();
         }
 
@@ -119,6 +150,7 @@ namespace KaihenKit.Core
                 foreach (var (smr, idx, value, _) in Targets(avatar, clip, extra))
                 {
                     saved.Add((smr, idx, smr.GetBlendShapeWeight(idx)));
+                    s_tempOrig[(smr, idx)] = smr.GetBlendShapeWeight(idx);
                     smr.SetBlendShapeWeight(idx, value);
                 }
                 return f();
@@ -126,6 +158,7 @@ namespace KaihenKit.Core
             finally
             {
                 for (int i = saved.Count - 1; i >= 0; i--) saved[i].smr.SetBlendShapeWeight(saved[i].idx, saved[i].v);
+                s_tempOrig.Clear();
             }
         }
 

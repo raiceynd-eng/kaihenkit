@@ -215,8 +215,9 @@ namespace KaihenKit.FaceAnim
             var b = EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), "blendShape." + shape);
             var curve = AnimationUtility.GetEditorCurve(clip, b);
             if (curve != null) return Mathf.Clamp01(curve.Evaluate(0f) / 100f);
+            // プレビュー中はシーンの値がまばたきを閉じた値になっているので、元の顔の値を使う
             int i = mesh.sharedMesh.GetBlendShapeIndex(shape);
-            return i >= 0 ? Mathf.Clamp01(mesh.GetBlendShapeWeight(i) / 100f) : 0f;
+            return i >= 0 ? Mathf.Clamp01(FacePose.OriginalWeight(mesh, i) / 100f) : 0f;
         }
 
         List<(SkinnedMeshRenderer, string, float)> ClosedExtra(AnimationClip clip, SkinnedMeshRenderer mesh, string shape)
