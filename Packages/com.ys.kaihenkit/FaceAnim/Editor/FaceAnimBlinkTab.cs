@@ -25,8 +25,19 @@ namespace KaihenKit.FaceAnim
         readonly List<AnimationClip> _blinkQueue = new List<AnimationClip>();
         static readonly Color ThumbBg = new Color(0.16f, 0.16f, 0.19f, 1f);
 
+        readonly Dictionary<AnimationClip, float> _closure = new Dictionary<AnimationClip, float>();
+
+        /// <summary>この表情で元から閉じている分（0〜1。まばたきのキー以外で閉じている分も含む）</summary>
+        float Closed(AnimationClip clip, SkinnedMeshRenderer mesh, string shape)
+        {
+            if (!_closure.TryGetValue(clip, out var c))
+                _closure[clip] = c = FaceAnimBuilder.EyeClosure(_avatar, clip, mesh, shape);
+            return Mathf.Max(BaseClosed(clip, mesh, shape), c);
+        }
+
         void ClearBlinkThumbs()
         {
+            _closure.Clear();
             foreach (var t in _blinkThumbs.Values)
                 if (t.tex != null) DestroyImmediate(t.tex);
             _blinkThumbs.Clear();
@@ -103,7 +114,7 @@ namespace KaihenKit.FaceAnim
                 EditorGUILayout.HelpBox("まだ表情が入っていません。「✋ ジェスチャー」や「📋 メニューで選ぶ表情」で入れてください。", MessageType.Info);
                 return;
             }
-            var eyeFaces = clips.Where(c => FaceAnimBuilder.MovesEyes(_avatar, c)).ToList();
+            var eyeFaces = clips.Where(c => FaceAnimBuilder.MovesEyes(_avatar, c) || Closed(c, mesh, shape) > 0.05f).ToList();
             var others = clips.Except(eyeFaces).ToList();
 
             GUILayout.Space(4);
@@ -120,7 +131,8 @@ namespace KaihenKit.FaceAnim
                     RefreshBlinkPreview();
                 }
             }
-            EditorGUILayout.HelpBox("左の顔は「その表情でまばたきしたとき」の顔です。目が潰れていたら、スライダーを下げて、ちょうど閉じた所に合わせてください。\n" +
+            EditorGUILayout.HelpBox("表情で元から閉じている分は自動で引くので、目を閉じた表情ではまばたきしません。\n" +
+                                    "左の顔は「その表情でまばたきしたとき」の顔です。まだ潰れていたら、スライダーを下げて、ちょうど閉じた所に合わせてください。\n" +
                                     "😑 を押すと、シーンの顔でも確認できます。", MessageType.None);
 
             GUILayout.Label($"目が動く表情（{eyeFaces.Count}）　… ここを合わせるのがおすすめ", EditorStyles.miniBoldLabel);
@@ -138,7 +150,7 @@ namespace KaihenKit.FaceAnim
         void BlinkRow(KaihenFaceSetup s, AnimationClip clip, List<string> where, SkinnedMeshRenderer mesh, string shape)
         {
             float cap = s.BlinkMax(clip);
-            float base01 = BaseClosed(clip, mesh, shape);
+            float base01 = Closed(clip, mesh, shape);
             int capPct = Mathf.RoundToInt(cap * 100);
             using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox, GUILayout.Height(ThumbSize + 6)))
             {
@@ -183,10 +195,13 @@ namespace KaihenKit.FaceAnim
                         using (new EditorGUI.DisabledScope(capPct == 100))
                             if (GUILayout.Button(new GUIContent("↺", "100% に戻す"), EditorStyles.miniButton, GUILayout.Width(22))) SetCap(s, clip, 1f);
                     }
-                    if (base01 > 0.01f)
-                        GUILayout.Label(capPct <= Mathf.RoundToInt(base01 * 100)
-                                ? $"この表情は元から {Mathf.RoundToInt(base01 * 100)}% 閉じているので、まばたきしません"
-                                : $"元から {Mathf.RoundToInt(base01 * 100)}% 閉じています（そこから {capPct}% まで閉じます）",
+                    int closedPct = Mathf.RoundToInt(base01 * 100);
+                    if (closedPct >= 95)
+                        GUILayout.Label("目を閉じている表情なので、まばたきしません（自動）", EditorStyles.miniLabel);
+                    else if (closedPct > 3)
+                        GUILayout.Label(capPct <= closedPct
+                                ? $"元から目が {closedPct}% 閉じているので、まばたきしません"
+                                : $"元から目が {closedPct}% 閉じています（自動）。まばたきでは残りの {capPct - closedPct}% だけ閉じます",
                             EditorStyles.miniLabel);
                 }
             }
@@ -223,7 +238,9 @@ namespace KaihenKit.FaceAnim
 
         List<(SkinnedMeshRenderer, string, float)> ClosedExtra(AnimationClip clip, SkinnedMeshRenderer mesh, string shape)
         {
-            float v = Mathf.Max(BaseClosed(clip, mesh, shape), _setup.BlinkMax(clip)) * 100f;
+            // 作る物と同じ：まばたきのキーの値 ＋（上限 − 元から閉じている分）
+            float range = Mathf.Max(0f, _setup.BlinkMax(clip) - Closed(clip, mesh, shape));
+            float v = (BaseClosed(clip, mesh, shape) + range) * 100f;
             return new List<(SkinnedMeshRenderer, string, float)> { (mesh, shape, v) };
         }
 

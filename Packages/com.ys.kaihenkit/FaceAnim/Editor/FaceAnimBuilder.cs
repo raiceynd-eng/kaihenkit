@@ -193,6 +193,65 @@ namespace KaihenKit.FaceAnim
             return !string.IsNullOrEmpty(s.blinkShape) ? s.blinkShape : DetectBlinkShape(avatar);
         }
 
+        // まばたきで動く頂点（まぶた）と、その動き
+        static readonly Dictionary<(Mesh, string), (int[] idx, Vector3[] d, float denom)> s_blinkDelta = new Dictionary<(Mesh, string), (int[], Vector3[], float)>();
+
+        static (int[] idx, Vector3[] d, float denom) BlinkDelta(Mesh mesh, string shape)
+        {
+            if (s_blinkDelta.TryGetValue((mesh, shape), out var r)) return r;
+            int si = mesh.GetBlendShapeIndex(shape);
+            r = (new int[0], new Vector3[0], 0f);
+            if (si >= 0)
+            {
+                var all = new Vector3[mesh.vertexCount];
+                mesh.GetBlendShapeFrameVertices(si, mesh.GetBlendShapeFrameCount(si) - 1, all, null, null);
+                float max = all.Max(v => v.sqrMagnitude);
+                // よく動く頂点（まぶた）だけ
+                var idx = Enumerable.Range(0, all.Length).Where(i => all[i].sqrMagnitude > max * 0.04f).ToArray();
+                var d = idx.Select(i => all[i]).ToArray();
+                r = (idx, d, d.Sum(v => v.sqrMagnitude));
+            }
+            s_blinkDelta[(mesh, shape)] = r;
+            return r;
+        }
+
+        /// <summary>
+        /// この表情で、まぶたが「まばたき何回分」閉じているか（0〜1）。
+        /// まばたきのシェイプキー以外（笑い目・なごみ目など）で閉じている分も、まぶたの頂点の動きから計算する
+        /// </summary>
+        public static float EyeClosure(GameObject avatar, AnimationClip clip, SkinnedMeshRenderer smr, string blinkShape)
+        {
+            if (avatar == null || clip == null || smr == null || smr.sharedMesh == null || string.IsNullOrEmpty(blinkShape)) return 0f;
+            var mesh = smr.sharedMesh;
+            var (idx, bd, denom) = BlinkDelta(mesh, blinkShape);
+            if (denom <= 1e-12f) return 0f;
+            string path = AnimationUtility.CalculateTransformPath(smr.transform, avatar.transform);
+            var sum = new Vector3[idx.Length];
+            var frame = new Vector3[mesh.vertexCount];
+            bool any = false;
+            foreach (var b in AnimationUtility.GetCurveBindings(clip))
+            {
+                if (b.path != path || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                int si = mesh.GetBlendShapeIndex(b.propertyName.Substring(11));
+                if (si < 0) continue;
+                var curve = AnimationUtility.GetEditorCurve(clip, b);
+                if (curve == null) continue;
+                float w = curve.Evaluate(0f) - FacePose.OriginalWeight(smr, si);  // 元の顔からの変化
+                if (Mathf.Abs(w) < 0.5f) continue;
+                int fi = mesh.GetBlendShapeFrameCount(si) - 1;
+                float fw = mesh.GetBlendShapeFrameWeight(si, fi);
+                if (Mathf.Abs(fw) < 1e-4f) continue;
+                mesh.GetBlendShapeFrameVertices(si, fi, frame, null, null);
+                float k = w / fw;
+                for (int i = 0; i < idx.Length; i++) sum[i] += frame[idx[i]] * k;
+                any = true;
+            }
+            if (!any) return 0f;
+            float dot = 0f;
+            for (int i = 0; i < idx.Length; i++) dot += Vector3.Dot(sum[i], bd[i]);
+            return Mathf.Clamp01(dot / denom);
+        }
+
         /// <summary>この表情が目のシェイプキーを動かすか（まばたきの画面で、上限を合わせた方がいい表情を先に出すため）</summary>
         public static bool MovesEyes(GameObject avatar, AnimationClip clip)
         {
@@ -262,6 +321,8 @@ namespace KaihenKit.FaceAnim
             public bool blink;                    // まばたきを自分で作る
             public EditorCurveBinding blinkBinding;
             public float blinkDefault;            // まばたきのシェイプキーの普段の値（0〜100）
+            public SkinnedMeshRenderer blinkMesh;
+            public string blinkShape;
         }
 
         public static string Build(KaihenFaceSetup setup, GameObject avatar)
@@ -306,6 +367,9 @@ namespace KaihenKit.FaceAnim
                 if (bm != null && bm.sharedMesh != null && !string.IsNullOrEmpty(bn) && bm.sharedMesh.GetBlendShapeIndex(bn) >= 0)
                 {
                     ctx.blink = true;
+                    ctx.blinkMesh = bm;
+                    ctx.blinkShape = bn;
+                    s_blinkDelta.Clear();
                     ctx.blinkBinding = EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(bm.transform, avatar.transform), typeof(SkinnedMeshRenderer), "blendShape." + bn);
                     ctx.blinkDefault = bm.GetBlendShapeWeight(bm.sharedMesh.GetBlendShapeIndex(bn));
                     ctx.keys.Remove(ctx.blinkBinding);
@@ -410,7 +474,9 @@ namespace KaihenKit.FaceAnim
                 }
                 float b01 = Mathf.Clamp01(baseV / 100f);
                 float cap = src != null ? ctx.setup.BlinkMax(src) : 1f;
-                float range = Mathf.Max(0f, cap - b01);
+                // 元から閉じている分（まばたきのキー以外で閉じている分も含む）を引いた残りだけ、まばたきで閉じる
+                float closed = src != null ? Mathf.Max(b01, EyeClosure(ctx.avatar, src, ctx.blinkMesh, ctx.blinkShape)) : b01;
+                float range = Mathf.Max(0f, cap - closed);
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkBaseParam), Flat(b01));
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkRangeParam), Flat(range));
             }
