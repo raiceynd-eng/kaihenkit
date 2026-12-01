@@ -127,11 +127,96 @@ namespace KaihenKit.MaterialTool
             return i >= 0 && sh.GetPropertyType(i) == ShaderPropertyType.Texture;
         }
 
-        void DrawTextureSwap()
-        {
-            var targets = _mats.Where(m => m.on).ToList();
+        internal static readonly Color SrcColor = new Color(0.95f, 0.55f, 0.20f);   // 元：オレンジ
+        internal static readonly Color DstColor = new Color(0.30f, 0.60f, 1.00f);   // 先：青
+        static GUIStyle _bigName, _badge;
 
-            // 元のマテリアル
+        static void Styles()
+        {
+            if (_bigName != null) return;
+            _bigName = new GUIStyle(EditorStyles.boldLabel) { fontSize = 13, wordWrap = false };
+            _badge = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white }, padding = new RectOffset(0, 0, 0, 0) };
+        }
+
+        /// <summary>「元」「先」の小さい札</summary>
+        internal static void Badge(Rect r, string text, Color c)
+        {
+            Styles();
+            EditorGUI.DrawRect(r, c);
+            GUI.Label(r, text, _badge);
+        }
+
+        /// <summary>色の付いた見出し（左に色の帯）</summary>
+        static void PanelHeader(string title, string sub, Color c)
+        {
+            var r = GUILayoutUtility.GetRect(10, 22, GUILayout.ExpandWidth(true));
+            EditorGUI.DrawRect(r, new Color(c.r, c.g, c.b, 0.85f));
+            GUI.Label(new Rect(r.x + 6, r.y + 2, r.width - 8, r.height - 2), title + "　<size=10>" + sub + "</size>",
+                new GUIStyle(EditorStyles.boldLabel) { richText = true, fontSize = 12, normal = { textColor = Color.white } });
+        }
+
+        static void MatThumb(Material m, float size)
+        {
+            var tex = m != null ? (AssetPreview.GetAssetPreview(m) ?? AssetPreview.GetMiniThumbnail(m)) : null;
+            var r = GUILayoutUtility.GetRect(size, size, GUILayout.Width(size), GUILayout.Height(size));
+            EditorGUI.DrawRect(r, new Color(0, 0, 0, 0.25f));
+            if (tex != null) GUI.DrawTexture(r, tex, ScaleMode.ScaleToFit);
+        }
+
+        /// <summary>元 → 先 を大きく見せる</summary>
+        void DrawSwapHeader(List<MatRow> targets)
+        {
+            Styles();
+            // ── 元 ──
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                PanelHeader("① 元", "ここからテクスチャを持ってくる", SrcColor);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    MatThumb(_swapSrc, 44);
+                    using (new EditorGUILayout.VerticalScope())
+                    {
+                        GUILayout.Label(_swapSrc != null ? _swapSrc.name : "（まだ入っていません）", _bigName);
+                        GUILayout.Label(_swapSrc != null ? ShaderKind(_swapSrc) + "　テクスチャ " + _swapRows.Count(r => r.tex != null) + " 枚" : "下の欄に入れてください", EditorStyles.miniLabel);
+                    }
+                }
+                DrawSwapSourceField();
+            }
+
+            // 矢印
+            var ar = GUILayoutUtility.GetRect(10, 18, GUILayout.ExpandWidth(true));
+            GUI.Label(ar, "▼　テクスチャを移す　▼", new GUIStyle(EditorStyles.centeredGreyMiniLabel) { fontSize = 11, fontStyle = FontStyle.Bold });
+
+            // ── 先 ──
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                PanelHeader("② 先", "ここに入れる（左の一覧でチェック）", DstColor);
+                if (targets.Count == 0)
+                {
+                    GUILayout.Label("左の一覧で、入れたいマテリアルにチェックを入れてください（いくつでも）", EditorStyles.wordWrappedMiniLabel);
+                }
+                else
+                {
+                    foreach (var t in targets.Take(3))
+                        using (new EditorGUILayout.HorizontalScope())
+                        {
+                            MatThumb(t.mat, 28);
+                            using (new EditorGUILayout.VerticalScope())
+                            {
+                                GUILayout.Label(t.mat.name, EditorStyles.boldLabel);
+                                GUILayout.Label(ShaderKind(t.mat), EditorStyles.miniLabel);
+                            }
+                        }
+                    if (targets.Count > 3) GUILayout.Label("ほか " + (targets.Count - 3) + " 個", EditorStyles.miniLabel);
+                    if (_swapSrc != null && targets.Any(t => t.mat == _swapSrc))
+                        EditorGUILayout.HelpBox("「元」と同じマテリアルが「先」にも入っています（そのマテリアルは変わりません）。", MessageType.Warning);
+                }
+            }
+            if (AssetPreview.IsLoadingAssetPreviews()) Repaint();
+        }
+
+        void DrawSwapSourceField()
+        {
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUI.BeginChangeCheck();
@@ -144,14 +229,20 @@ namespace KaihenKit.MaterialTool
                     else ShowNotification(new GUIContent("マテリアルを選択してください"));
                 }
             }
+        }
+
+        void DrawTextureSwap()
+        {
+            var targets = _mats.Where(m => m.on).ToList();
             if (_swapSrc != null && _swapRows.Count == 0) LoadSwapSource(_swapSrc);
+            DrawSwapHeader(targets);
 
             if (_swapSrc == null)
             {
                 EditorGUILayout.HelpBox(
                     "テクスチャだけを別のマテリアルに移します（色や数値の設定は変えません）。\n\n" +
-                    "1. 「元のマテリアル」に、テクスチャを持ってきたいマテリアルを入れる（Project からドラッグ、または選んで「選択中」）\n" +
-                    "2. 左の一覧で、入れ先のマテリアルにチェック（いくつでも）\n" +
+                    "1. ① 元 に、テクスチャを持ってきたいマテリアルを入れる（Project からドラッグ、または選んで「選択中」）\n" +
+                    "2. ② 先 は、左の一覧でチェック（いくつでも）\n" +
                     "3. 移すテクスチャを選んで「差し替える」\n\n" +
                     "lilToon → Poiyomi のようにシェーダーが違っても、メイン・ノーマル・MatCap などは同じ役割の場所に入ります。", MessageType.Info);
                 return;
@@ -159,7 +250,7 @@ namespace KaihenKit.MaterialTool
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label(ShaderKind(_swapSrc) + " のテクスチャ " + _swapRows.Count(r => r.tex != null) + " 枚", EditorStyles.miniBoldLabel);
+                GUILayout.Label("③ 移すテクスチャを選ぶ", EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
                 _swapShowEmpty = GUILayout.Toggle(_swapShowEmpty, "空の場所も出す", EditorStyles.miniButton);
             }
@@ -239,8 +330,8 @@ namespace KaihenKit.MaterialTool
             int count = _swapRows.Count(r => r.on && r.tex != null);
             using (new EditorGUI.DisabledScope(targets.Count == 0 || count == 0))
             {
-                string label = targets.Count == 0 ? "左で入れ先のマテリアルにチェックしてください"
-                    : $"テクスチャ {count} 枚を、選んだ {targets.Count} 個のマテリアルに差し替える";
+                string label = targets.Count == 0 ? "② 先 のマテリアルを、左の一覧でチェックしてください"
+                    : $"{_swapSrc.name} のテクスチャ {count} 枚を → {(targets.Count == 1 ? targets[0].mat.name : targets.Count + " 個のマテリアル")} へ差し替える";
                 if (GUILayout.Button(label, GUILayout.Height(30))) ApplySwap(targets);
             }
         }

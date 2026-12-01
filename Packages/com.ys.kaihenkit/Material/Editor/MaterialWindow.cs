@@ -172,8 +172,11 @@ namespace KaihenKit.MaterialTool
             foreach (var m in Filtered())
             {
                 var r = EditorGUILayout.BeginHorizontal(GUILayout.Height(34));
-                if (m.on) EditorGUI.DrawRect(r, new Color(0.3f, 0.6f, 1f, 0.2f));
+                bool isSrc = _tab == 0 && _swapSrc != null && m.mat == _swapSrc;
+                if (isSrc) EditorGUI.DrawRect(r, new Color(SrcColor.r, SrcColor.g, SrcColor.b, 0.22f));
+                else if (m.on) EditorGUI.DrawRect(r, new Color(0.3f, 0.6f, 1f, 0.2f));
                 else if (i % 2 == 0) EditorGUI.DrawRect(r, new Color(0, 0, 0, 0.06f));
+
                 i++;
                 m.on = EditorGUILayout.Toggle(m.on, GUILayout.Width(16));
                 var tex = AssetPreview.GetAssetPreview(m.mat) ?? AssetPreview.GetMiniThumbnail(m.mat);
@@ -184,6 +187,12 @@ namespace KaihenKit.MaterialTool
                     GUILayout.Label(ShaderKind(m.mat) + "　" + string.Join(", ", m.users.Select(u => u.name).Take(2).ToArray()) + (m.users.Count > 2 ? " …" : ""), EditorStyles.miniLabel);
                 }
                 EditorGUILayout.EndHorizontal();
+                // テクスチャ差し替えでは、どれが「元」でどれが「先」か札を付ける（行の右端）
+                if (_tab == 0 && Event.current.type == EventType.Repaint)
+                {
+                    if (isSrc) Badge(new Rect(r.xMax - 24, r.y + 9, 22, 16), "元", SrcColor);
+                    else if (m.on) Badge(new Rect(r.xMax - 24, r.y + 9, 22, 16), "先", DstColor);
+                }
             }
             EditorGUILayout.EndScrollView();
             if (AssetPreview.IsLoadingAssetPreviews()) Repaint();
