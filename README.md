@@ -33,11 +33,22 @@ VCC（または vcc:// リンクに対応した ALCOM）が入っていれば、
 ## 必要なもの
 
 - Unity 2022.3 / VRChat SDK Avatars
-- Modular Avatar（無くても一部のツールは動きます）
+- **Modular Avatar（推奨）** … 衣装セットアップ・パーツ組み合わせ・体型・バウンズ・表情アニメーター・メニュープレビュー・Hierarchy ボタンは MA を使います。無い場合、これらだけが自動で無効になり、アセットカタログ・マテリアル・表情ワークベンチ・負荷チェックなどは動きます。
+
+  MA のリポジトリがまだ無い場合は、上と同じ手順で次の URL も追加してから、Manage Project で Modular Avatar を入れてください。
+
+  ```
+  https://vpm.nadena.dev/vpm.json
+  ```
+
+## 更新履歴・利用規約
+
+- 更新履歴: [CHANGELOG.md](Packages/com.ys.kaihenkit/CHANGELOG.md)
+- 利用規約: [LICENSE.md](Packages/com.ys.kaihenkit/LICENSE.md) … 使用は自由（商用の改変にも使えます）。作ったアイコンやアニメーションは自由に使えます。改変キット本体の再配布・販売は禁止です。
 
 ## 更新の出し方（作者用）
 
-1. `Packages/com.ys.kaihenkit/package.json` の version を上げる
+1. `Packages/com.ys.kaihenkit/package.json` の version を上げ、`CHANGELOG.md` に変更点を書く
 2. `Packages/com.ys.kaihenkit` の中身を zip にして `releases/com.ys.kaihenkit-<version>.zip` に置く
 3. `python3 tools/publish.py` で `index.json` を作り直す
 4. commit して push

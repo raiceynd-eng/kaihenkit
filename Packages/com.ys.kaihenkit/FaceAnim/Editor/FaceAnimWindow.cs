@@ -511,6 +511,7 @@ namespace KaihenKit.FaceAnim
                 Undo.RecordObject(s, "アイコン");
                 jobs[i].set(AssetDatabase.LoadAssetAtPath<Texture2D>(path));
             }
+            IconCapture.TrashUnusedNumberedCopies(folder);
         }
     }
 

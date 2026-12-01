@@ -716,7 +716,9 @@ namespace KaihenKit.Outfit
             {
                 EditorUtility.ClearProgressBar();
             }
-            return $"アイコンを {n}個 撮影して設定しました（{folder}）" + (skipped > 0 ? $"　写す物が無いトグル {skipped}個は飛ばしました" : "");
+            int trashed = KitIcon.TrashUnusedNumberedCopies(folder);
+            return $"アイコンを {n}個 撮影して設定しました（{folder}）" + (skipped > 0 ? $"　写す物が無いトグル {skipped}個は飛ばしました" : "")
+                + (trashed > 0 ? $"　古い版で増えた使われていないアイコン {trashed}個をゴミ箱へ移しました" : "");
         }
 
         Texture2D CaptureObjects(List<GameObject> targets, KitIcon.Options opt)

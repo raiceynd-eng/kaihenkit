@@ -66,6 +66,13 @@ namespace KaihenKit.Body
             new Ctl { id = "thigh", cat = "脚", label = "太もも", kind = Kind.Thick, bones = new[] { HB.LeftUpperLeg }, min = 0.75f, max = 1.45f },
             new Ctl { id = "calf", cat = "脚", label = "ふくらはぎ", kind = Kind.Thick, bones = new[] { HB.LeftLowerLeg }, min = 0.75f, max = 1.35f },
             new Ctl { id = "hand", cat = "手足", label = "手の大きさ", kind = Kind.BoneScale, bones = new[] { HB.LeftHand }, min = 0.8f, max = 1.25f },
+            new Ctl { id = "fingerLen", cat = "手足", label = "指の長さ", kind = Kind.Length, bones = new[] {
+                    HB.LeftMiddleProximal, HB.LeftMiddleIntermediate,   // 先頭の骨にシーンのハンドルが出るので中指を先に
+                    HB.LeftThumbProximal, HB.LeftThumbIntermediate,
+                    HB.LeftIndexProximal, HB.LeftIndexIntermediate,
+                    HB.LeftRingProximal, HB.LeftRingIntermediate,
+                    HB.LeftLittleProximal, HB.LeftLittleIntermediate },
+                min = 0.8f, max = 1.3f, tip = "指の関節の間を伸ばします（手のひらと太さはそのまま）。手袋など、着せている衣装の指の骨にも反映します" },
             new Ctl { id = "foot", cat = "手足", label = "足の大きさ", kind = Kind.BoneScale, bones = new[] { HB.LeftFoot }, min = 0.8f, max = 1.25f },
         };
 

@@ -113,7 +113,20 @@ namespace KaihenKit.Body
             }
         }
 
+        /// <summary>大きさのスライダー（0.5〜1.5。範囲外の値が入っていても切り詰めない）</summary>
+        static float ScaleSlider(string label, float v)
+        {
+            float min = Mathf.Min(0.5f, v), max = Mathf.Max(1.5f, v);
+            return label == null ? EditorGUILayout.Slider(v, min, max) : EditorGUILayout.Slider(label, v, min, max);
+        }
+
         static readonly string[] BreastWords = { "breast", "bust", "oppai", "chichi", "胸", "乳" };
+        // 衣装やギミックが足した骨（コライダー・コンタクト・調整用など）は胸そのものではない
+        static readonly string[] NotBodyWords = { "collider", "contact", "target", "constraint", "adjust", "inter_", "rotation", "physbone", "sender", "receiver" };
+        // 「Breast_L」「Breast.R」「Left_Breast」など、胸そのものの骨の名前
+        static readonly System.Text.RegularExpressions.Regex BreastExact = new System.Text.RegularExpressions.Regex(
+            @"^((breast|bust|oppai|chichi)[\s_.\-]?(l|r|left|right)|(left|right)[\s_.\-]?(breast|bust))$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         static readonly string[] ButtWords = { "butt", "hip_", "尻", "oshiri", "ketsu", "glute" };
         static readonly string[] EndWords = { "end", "tip", "nub", "_null" };
 
@@ -132,9 +145,20 @@ namespace KaihenKit.Body
             var words = breast ? BreastWords : ButtWords;
             var m = root.GetComponentsInChildren<Transform>(true)
                 .Where(t => t != root && !skip.Any(k => t.IsChildOf(k)))
-                .Where(t => KitUtil.HasAny(t.name, words) && !KitUtil.HasAny(t.name, EndWords))
+                .Where(t => KitUtil.HasAny(t.name, words) && !KitUtil.HasAny(t.name, EndWords) && !KitUtil.HasAny(t.name, NotBodyWords))
                 .ToList();
             if (m.Count == 0) return m;
+            if (breast)
+            {
+                // 胸を大きくするのは基本 Breast_L / Breast_R。名前がぴったりの左右ペアがあれば、それを最優先にする
+                var exact = m.Where(t => BreastExact.IsMatch(t.name.Trim())).ToList();
+                var exactPaired = exact.Where(t => { var o = MirrorOf(t); return o != null && o != t && exact.Contains(o); }).ToList();
+                if (exactPaired.Count > 0)
+                {
+                    int ed = exactPaired.Min(Depth);
+                    return exactPaired.Where(t => Depth(t) == ed).ToList();
+                }
+            }
             var paired = m.Where(t => { var o = MirrorOf(t); return o != null && o != t && m.Contains(o); }).ToList();
             if (paired.Count > 0)
             {
@@ -232,12 +256,22 @@ namespace KaihenKit.Body
                 Vector3 ns = s;
                 if (_axis)
                 {
-                    ns = EditorGUILayout.Vector3Field(GUIContent.none, s);
+                    // 数値を打たずに済むよう、XYZ もそれぞれスライダーにする
+                    using (new EditorGUILayout.VerticalScope())
+                    {
+                        float lw = EditorGUIUtility.labelWidth;
+                        EditorGUIUtility.labelWidth = 14;
+                        ns.x = ScaleSlider("X", s.x);
+                        ns.y = ScaleSlider("Y", s.y);
+                        ns.z = ScaleSlider("Z", s.z);
+                        EditorGUIUtility.labelWidth = lw;
+                    }
                 }
                 else
                 {
-                    float u = EditorGUILayout.Slider((s.x + s.y + s.z) / 3f, 0.5f, 1.5f);
-                    if (Mathf.Abs(u - (s.x + s.y + s.z) / 3f) > 1e-5f) ns = new Vector3(u, u, u);
+                    float avg = (s.x + s.y + s.z) / 3f;
+                    float u = ScaleSlider(null, avg);
+                    if (Mathf.Abs(u - avg) > 1e-5f) ns = new Vector3(u, u, u);
                 }
                 var mt = _mirror ? MirrorOf(t) : null;
                 if (EditorGUI.EndChangeCheck())

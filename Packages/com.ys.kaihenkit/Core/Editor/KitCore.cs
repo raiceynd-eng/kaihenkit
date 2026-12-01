@@ -170,22 +170,10 @@ namespace KaihenKit.Core
             return Capture(list, b.center, forward, dist, fov, size, new Color(0, 0, 0, 0));
         }
 
+        /// <summary>PNG を保存する。同じ名前があれば上書き（撮り直すたびに「名前 1.png」が増えないように）</summary>
         public static string SavePng(Texture2D tex, string folder, string name)
         {
-            EnsureFolder(folder);
-            string path = AssetDatabase.GenerateUniqueAssetPath(folder + "/" + SafeFileName(name) + ".png");
-            File.WriteAllBytes(path, tex.EncodeToPNG());
-            AssetDatabase.ImportAsset(path);
-            var imp = AssetImporter.GetAtPath(path) as TextureImporter;
-            if (imp != null)
-            {
-                imp.alphaIsTransparency = true;
-                imp.mipmapEnabled = false;
-                imp.maxTextureSize = 256;
-                imp.textureCompression = TextureImporterCompression.Compressed;
-                imp.SaveAndReimport();
-            }
-            return path;
+            return IconCapture.SaveOverwrite(tex, folder, name);
         }
     }
 

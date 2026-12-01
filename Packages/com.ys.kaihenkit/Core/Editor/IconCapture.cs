@@ -3,7 +3,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using UnityEditor;
+using UnityEngine.SceneManagement;
 using UnityEngine;
 
 namespace KaihenKit.Core
@@ -438,6 +440,58 @@ namespace KaihenKit.Core
                 if (dirty) imp.SaveAndReimport();
             }
             return path;
+        }
+
+        static readonly Regex s_numbered = new Regex(@"^(.+) \d+\.png$");
+
+        /// <summary>
+        /// 古い版が撮り直すたびに作っていた「名前 1.png」「名前 2.png」を片付ける。
+        /// 同じフォルダに元の「名前.png」があり、開いているシーンにも、保存済みのシーン・Prefab・アセットにも
+        /// 使われていない物だけを、OS のゴミ箱へ移す（戻せる）。戻り値は移した数。
+        /// </summary>
+        public static int TrashUnusedNumberedCopies(string folder)
+        {
+            if (string.IsNullOrEmpty(folder) || !AssetDatabase.IsValidFolder(folder)) return 0;
+            var files = AssetDatabase.FindAssets("t:Texture2D", new[] { folder })
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .Where(p => p.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+                            && System.IO.Path.GetDirectoryName(p).Replace('\\', '/') == folder)
+                .ToList();
+            var names = new HashSet<string>(files);
+            var candidates = files.Where(p =>
+            {
+                var m = s_numbered.Match(System.IO.Path.GetFileName(p));
+                return m.Success && names.Contains(folder + "/" + m.Groups[1].Value + ".png");
+            }).ToList();
+            if (candidates.Count == 0) return 0;
+
+            var used = new HashSet<string>();
+            // 開いているシーン（未保存の変更も含む）
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded) continue;
+                var deps = EditorUtility.CollectDependencies(scene.GetRootGameObjects().Cast<UnityEngine.Object>().ToArray());
+                foreach (var d in deps)
+                {
+                    if (d == null) continue;
+                    var p = AssetDatabase.GetAssetPath(d);
+                    if (!string.IsNullOrEmpty(p)) used.Add(p);
+                }
+            }
+            // 保存済みのシーン・Prefab・アセット（メニューやコントローラー）
+            var owners = AssetDatabase.GetAllAssetPaths()
+                .Where(p => p.StartsWith("Assets/", StringComparison.Ordinal)
+                            && (p.EndsWith(".unity") || p.EndsWith(".prefab") || p.EndsWith(".asset")
+                                || p.EndsWith(".controller") || p.EndsWith(".anim")))
+                .ToArray();
+            if (owners.Length > 0)
+                foreach (var d in AssetDatabase.GetDependencies(owners, false)) used.Add(d);
+
+            int n = 0;
+            foreach (var p in candidates)
+                if (!used.Contains(p) && AssetDatabase.MoveAssetToTrash(p)) n++;
+            return n;
         }
     }
 }
