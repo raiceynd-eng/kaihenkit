@@ -21,6 +21,7 @@ namespace KaihenKit.Core
             public bool package;
             public bool read;            // 既読（NEW の印を出さない）
             public List<string> guids = new List<string>();
+            public List<string> folders = new List<string>();   // このインポートで新しくできたフォルダー
         }
 
         [Serializable]
@@ -46,6 +47,7 @@ namespace KaihenKit.Core
         static Store _store;
         static Dictionary<string, int> _fileRank = new Dictionary<string, int>();
         static Dictionary<string, int> _folderRank = new Dictionary<string, int>();
+        static HashSet<string> _newFolders = new HashSet<string>();
         static bool _saveQueued;
 
         public static bool Enabled
@@ -116,10 +118,13 @@ namespace KaihenKit.Core
         {
             _fileRank = new Dictionary<string, int>();
             _folderRank = new Dictionary<string, int>();
+            _newFolders = new HashSet<string>();
             if (_store == null) return;
             for (int i = 0; i < Math.Min(ColoredBatches, _store.batches.Count); i++)
             {
                 if (_store.batches[i].read) continue;
+                if (_store.batches[i].folders != null)
+                    foreach (var g in _store.batches[i].folders) _newFolders.Add(g);
                 foreach (var g in _store.batches[i].guids)
                 {
                     if (_fileRank.ContainsKey(g)) continue;
@@ -157,16 +162,26 @@ namespace KaihenKit.Core
             string pkg = CurrentPkg();
             var now = DateTime.UtcNow;
             var add = new List<string>();
+            var addFolders = new List<string>();
             foreach (var p in imported)
             {
                 if (!p.StartsWith("Assets/") || Skip.Any(s => p.StartsWith(s))) continue;
-                if (AssetDatabase.IsValidFolder(p)) continue;
+                if (AssetDatabase.IsValidFolder(p))
+                {
+                    // 新しくできたフォルダーだけ（もともとあったフォルダーは、中に新しいファイルがあれば丸だけ）
+                    if (IsNewFile(p, now))
+                    {
+                        var fg = AssetDatabase.AssetPathToGUID(p);
+                        if (!string.IsNullOrEmpty(fg)) addFolders.Add(fg);
+                    }
+                    continue;
+                }
                 // パッケージ以外は「新しく増えたファイル」だけ（設定変更などの再インポートは除く）
                 if (pkg.Length == 0 && !IsNewFile(p, now)) continue;
                 var g = AssetDatabase.AssetPathToGUID(p);
                 if (!string.IsNullOrEmpty(g)) add.Add(g);
             }
-            if (add.Count == 0) return;
+            if (add.Count == 0 && addFolders.Count == 0) return;
 
             Batch b = S.batches.FirstOrDefault();
             if (pkg.Length > 0)
@@ -181,6 +196,9 @@ namespace KaihenKit.Core
             var set = new HashSet<string>(b.guids);
             foreach (var g in add)
                 if (set.Add(g)) b.guids.Add(g);
+            if (b.folders == null) b.folders = new List<string>();
+            foreach (var g in addFolders)
+                if (!b.folders.Contains(g)) b.folders.Add(g);
             b.lastTicks = now.Ticks;
             QueueSave();
         }
@@ -216,7 +234,8 @@ namespace KaihenKit.Core
         }
 
         // ───── 描画 ─────
-        // ファイル：「NEW」のバッジ。フォルダー：中に新しいファイルがある印に小さい丸
+        // ファイルと、インポートで新しくできたフォルダー：「NEW」のバッジ
+        // もともとあったフォルダー：中に新しいファイルがある印に小さい丸
         static GUIStyle _badge, _dot;
 
         static void OnItemGUI(string guid, Rect rect)
@@ -228,7 +247,8 @@ namespace KaihenKit.Core
             if (!_fileRank.TryGetValue(guid, out rank))
             {
                 var p = AssetDatabase.GUIDToAssetPath(guid);
-                if (string.IsNullOrEmpty(p) || !_folderRank.TryGetValue(p, out rank)) return;
+                bool isNewFolder = _newFolders.Contains(guid);
+                if (string.IsNullOrEmpty(p) || (!_folderRank.TryGetValue(p, out rank) && !isNewFolder)) return;
                 folder = true;
             }
             if (_badge == null)
@@ -245,7 +265,7 @@ namespace KaihenKit.Core
             var c = NewColor;
             bool list = rect.height <= 20f;
 
-            if (folder)
+            if (folder && !_newFolders.Contains(guid))
             {
                 // フォルダー：小さい丸（中に新しいファイルがある）
                 var dr = list
