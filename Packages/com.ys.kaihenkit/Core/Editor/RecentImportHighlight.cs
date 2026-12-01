@@ -1,4 +1,4 @@
-// 最近インポートしたファイルを Project ウィンドウで色分けする
+// 最近インポートしたファイルに、Project ウィンドウで「NEW」の印を付ける
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
@@ -219,6 +219,9 @@ namespace KaihenKit.Core
         }
 
         // ───── 描画 ─────
+        // ファイル：「NEW」のバッジ（新しい順に 緑 → 青 → 紫）。フォルダー：中に新しいファイルがある印に小さい丸
+        static GUIStyle _badge, _dot;
+
         static void OnItemGUI(string guid, Rect rect)
         {
             if (Event.current.type != EventType.Repaint || !Enabled) return;
@@ -231,36 +234,51 @@ namespace KaihenKit.Core
                 if (string.IsNullOrEmpty(p) || !_folderRank.TryGetValue(p, out rank)) return;
                 folder = true;
             }
+            if (_badge == null)
+            {
+                _badge = new GUIStyle(EditorStyles.miniBoldLabel)
+                {
+                    fontSize = 8,
+                    alignment = TextAnchor.MiddleCenter,
+                    padding = new RectOffset(0, 0, 0, 0),
+                    normal = { textColor = Color.white },
+                };
+                _dot = new GUIStyle(EditorStyles.miniLabel) { fontSize = 9, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(0, 0, 0, 0) };
+            }
             var c = Colors[rank];
-            if (rect.height <= 20f)
+            bool list = rect.height <= 20f;
+
+            if (folder)
             {
-                // リスト表示：行全体を薄く塗って、左に濃い線
-                var bg = c;
-                bg.a = folder ? 0.10f : 0.22f;
-                EditorGUI.DrawRect(rect, bg);
-                var bar = c;
-                bar.a = folder ? 0.6f : 1f;
-                EditorGUI.DrawRect(new Rect(rect.x - 3f, rect.y, 3f, rect.height), bar);
+                // フォルダー：小さい丸（中に新しいファイルがある）
+                var dr = list
+                    ? new Rect(rect.xMax - 14f, rect.y, 12f, rect.height)
+                    : new Rect(rect.x + rect.width - 13f, rect.y + 1f, 12f, 12f);
+                _dot.normal.textColor = c;
+                GUI.Label(dr, "●", _dot);
+                return;
             }
-            else
-            {
-                // アイコン表示：上辺に帯
-                var bar = c;
-                bar.a = folder ? 0.6f : 1f;
-                EditorGUI.DrawRect(new Rect(rect.x, rect.y, rect.width, 3f), bar);
-            }
+
+            // ファイル：NEW のバッジ
+            const float w = 26f, h = 11f;
+            var r = list
+                ? new Rect(rect.xMax - w - 3f, rect.y + (rect.height - h) * 0.5f, w, h)
+                : new Rect(rect.x + rect.width - w - 1f, rect.y + 1f, w, h);
+            EditorGUI.DrawRect(new Rect(r.x - 1f, r.y - 1f, r.width + 2f, r.height + 2f), new Color(0f, 0f, 0f, 0.35f));
+            EditorGUI.DrawRect(r, c * 0.85f + new Color(0, 0, 0, 0.15f));
+            GUI.Label(r, "NEW", _badge);
         }
 
         // ───── メニュー ─────
         const string M = KitUtil.MenuRoot + "最近のインポート/";
 
-        [MenuItem(M + "色分けする", priority = 800)]
+        [MenuItem(M + "NEW の印を付ける", priority = 800)]
         static void Toggle() => Enabled = !Enabled;
 
-        [MenuItem(M + "色分けする", true)]
+        [MenuItem(M + "NEW の印を付ける", true)]
         static bool ToggleCheck()
         {
-            Menu.SetChecked(M + "色分けする", Enabled);
+            Menu.SetChecked(M + "NEW の印を付ける", Enabled);
             return true;
         }
 
@@ -275,7 +293,7 @@ namespace KaihenKit.Core
             if (objs.Length > 0) EditorGUIUtility.PingObject(objs[0]);
         }
 
-        [MenuItem(M + "色分けを消す（全部既読にする）", priority = 820)]
+        [MenuItem(M + "NEW の印を消す（全部既読にする）", priority = 820)]
         static void Clear()
         {
             S.batches.Clear();
