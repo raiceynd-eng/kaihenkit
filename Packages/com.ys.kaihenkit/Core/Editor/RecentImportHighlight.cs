@@ -301,11 +301,136 @@ namespace KaihenKit.Core
         }
 
         [MenuItem(M + "履歴を見る", priority = 802)]
-        static void ShowHistory()
+        static void ShowHistory() => RecentImportWindow.Open();
+
+        // ───── 履歴の画面用 ─────
+        internal static int BatchCount => S.batches.Count;
+        internal static (string name, string time, bool package, List<string> guids) GetBatch(int i)
         {
-            var lines = S.batches.Select((b, i) =>
-                (i < ColoredBatches ? new[] { "■緑 ", "■青 ", "■紫 " }[i] : "　　 ") + b.time + "  " + b.name + "（" + b.guids.Count + " ファイル）");
-            EditorUtility.DisplayDialog("最近のインポート", lines.Any() ? string.Join("\n", lines) : "記録はまだありません。", "OK");
+            var b = S.batches[i];
+            return (b.name, b.time, b.package, b.guids);
+        }
+        internal static Color? BatchColor(int i) => i < ColoredBatches ? Colors[i] : (Color?)null;
+
+        internal static void ClearAll() => Clear();
+    }
+
+    /// <summary>最近のインポートの履歴。ファイルを押すと Project ウィンドウでそのファイルへ飛ぶ</summary>
+    class RecentImportWindow : EditorWindow
+    {
+        Vector2 _scroll;
+        readonly HashSet<int> _open = new HashSet<int> { 0 };
+        string _search = "";
+
+        public static void Open()
+        {
+            var w = GetWindow<RecentImportWindow>();
+            w.titleContent = new GUIContent("最近のインポート");
+            w.minSize = new Vector2(360, 260);
+        }
+
+        void OnProjectChange() => Repaint();
+
+        void OnGUI()
+        {
+            int n = RecentImportHighlight.BatchCount;
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                _search = EditorGUILayout.TextField(_search, EditorStyles.toolbarSearchField);
+                if (GUILayout.Button("すべて開く", EditorStyles.toolbarButton, GUILayout.Width(64)))
+                    for (int i = 0; i < n; i++) _open.Add(i);
+                if (GUILayout.Button("すべて閉じる", EditorStyles.toolbarButton, GUILayout.Width(70))) _open.Clear();
+            }
+            if (n == 0)
+            {
+                EditorGUILayout.HelpBox("記録はまだありません。unitypackage をインポートしたり、ファイルをドラッグで追加したりすると、ここに出ます。", MessageType.Info);
+                return;
+            }
+            GUILayout.Label("ファイルを押すと Project ウィンドウでそこへ飛びます。ダブルクリックで開きます。", EditorStyles.wordWrappedMiniLabel);
+
+            _scroll = EditorGUILayout.BeginScrollView(_scroll);
+            for (int i = 0; i < n; i++)
+            {
+                var (name, time, package, guids) = RecentImportHighlight.GetBatch(i);
+                var paths = guids.Select(AssetDatabase.GUIDToAssetPath).Where(p => !string.IsNullOrEmpty(p)).ToList();
+                bool searching = !string.IsNullOrEmpty(_search);
+                var shown = searching ? paths.Where(p => p.IndexOf(_search, StringComparison.OrdinalIgnoreCase) >= 0).ToList() : paths;
+                if (searching && shown.Count == 0) continue;
+
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        var col = RecentImportHighlight.BatchColor(i);
+                        var dot = GUILayoutUtility.GetRect(10, 16, GUILayout.Width(10));
+                        if (col.HasValue) EditorGUI.DrawRect(new Rect(dot.x, dot.y + 4, 8, 8), col.Value);
+                        bool open = _open.Contains(i) || searching;
+                        bool nopen = EditorGUILayout.Foldout(open, $"{time}　{name}（{paths.Count} ファイル）", true, EditorStyles.foldoutHeader);
+                        if (!searching && nopen != open)
+                        {
+                            if (nopen) _open.Add(i);
+                            else _open.Remove(i);
+                        }
+                        if (GUILayout.Button(new GUIContent("全部選択", "このインポートのファイルを全部選択します"), EditorStyles.miniButton, GUILayout.Width(60)))
+                            SelectPaths(paths);
+                    }
+                    if (!(_open.Contains(i) || searching)) continue;
+                    if (shown.Count == 0) GUILayout.Label("　（ファイルはもうありません）", EditorStyles.miniLabel);
+                    foreach (var p in shown) FileRow(p);
+                }
+            }
+            EditorGUILayout.EndScrollView();
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("NEW の印を消す（全部既読にする）", GUILayout.Width(220)) &&
+                    EditorUtility.DisplayDialog("最近のインポート", "NEW の印と履歴を全部消しますか？", "消す", "やめる"))
+                    RecentImportHighlight.ClearAll();
+            }
+        }
+
+        void FileRow(string path)
+        {
+            var icon = AssetDatabase.GetCachedIcon(path);
+            var content = new GUIContent(System.IO.Path.GetFileName(path), icon, path);
+            var r = GUILayoutUtility.GetRect(content, EditorStyles.label, GUILayout.Height(18));
+            r.xMin += 14;
+            bool hover = r.Contains(Event.current.mousePosition);
+            if (Event.current.type == EventType.Repaint && hover) EditorGUI.DrawRect(r, new Color(0.3f, 0.55f, 1f, 0.18f));
+            // 名前とフォルダ
+            var nameRect = new Rect(r.x, r.y, r.width * 0.55f, r.height);
+            var dirRect = new Rect(r.x + r.width * 0.55f, r.y, r.width * 0.45f, r.height);
+            GUI.Label(nameRect, content, EditorStyles.label);
+            GUI.Label(dirRect, System.IO.Path.GetDirectoryName(path)?.Replace('\\', '/'), EditorStyles.miniLabel);
+            if (Event.current.type == EventType.MouseDown && hover && Event.current.button == 0)
+            {
+                var obj = AssetDatabase.LoadMainAssetAtPath(path);
+                if (obj != null)
+                {
+                    if (Event.current.clickCount >= 2) AssetDatabase.OpenAsset(obj);
+                    else
+                    {
+                        Selection.activeObject = obj;
+                        EditorGUIUtility.PingObject(obj);
+                        EditorUtility.FocusProjectWindow();
+                        Focus();
+                    }
+                }
+                Event.current.Use();
+            }
+            if (hover) Repaint();
+        }
+
+        static void SelectPaths(List<string> paths)
+        {
+            var objs = paths.Select(AssetDatabase.LoadMainAssetAtPath).Where(o => o != null).ToArray();
+            Selection.objects = objs;
+            if (objs.Length > 0)
+            {
+                EditorUtility.FocusProjectWindow();
+                EditorGUIUtility.PingObject(objs[0]);
+            }
         }
     }
 
