@@ -63,7 +63,8 @@ namespace KaihenKit.FaceAnim
         public bool fistWeight = true;    // Fist は握り具合で強さが変わる
         public bool stopBlink = true;     // （前の版の設定。今は blinkMode を使う）
         public int blinkMode = 2;         // 0: VRChat のまま 1: 目を動かす表情では止める 2: 表情ごとに上限を決める
-        public string blinkShape = "";    // まばたきのシェイプキー（空なら自動）
+        public string blinkShape = "";
+        public bool mmdOff = true;        // MMD ワールドでは、表情とまばたきのレイヤーを止める（ダンスの表情を優先）    // まばたきのシェイプキー（空なら自動）
         public List<BlinkLimit> blinkLimits = new List<BlinkLimit>();
         public bool stopMouth = true;     // 口を動かす表情では、口パク（リップシンク）を止める
         public int writeDefaults;         // 0: 自動 1: ON 2: OFF

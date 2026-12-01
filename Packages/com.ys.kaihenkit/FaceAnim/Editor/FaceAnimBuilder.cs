@@ -450,6 +450,7 @@ namespace KaihenKit.FaceAnim
             var sm = new AnimatorStateMachine { name = "Kaihen Face", hideFlags = HideFlags.HideInHierarchy };
             AssetDatabase.AddObjectToAsset(sm, ctx.ctrl);
             ctx.ctrl.AddLayer(new AnimatorControllerLayer { name = "Kaihen Face", stateMachine = sm, defaultWeight = 1f });
+            MmdOff(ctx, sm);
 
             var states = new Dictionary<string, AnimatorState>();
             int col = 0;
@@ -618,6 +619,14 @@ namespace KaihenKit.FaceAnim
             }
         }
 
+        /// <summary>MMD ワールドでは、このレイヤーを止める（MA MMD Layer Control。レイヤーそのものに付ける必要がある）</summary>
+        static void MmdOff(Ctx ctx, AnimatorStateMachine sm)
+        {
+            if (!ctx.setup.mmdOff) return;
+            var b = sm.AddStateMachineBehaviour<ModularAvatarMMDLayerControl>();
+            b.DisableInMMDMode = true;
+        }
+
         // ───── まばたきのレイヤー ─────
         // 閉じ具合 = 100 × BlinkBase（表情で元から閉じている分）＋ まばたき × BlinkRange（上限まで）
         // BlinkBase / BlinkRange は表情のクリップが動かすので、表情が切り替わるとなめらかに追いつく。同期パラメーターは使わない
@@ -650,6 +659,7 @@ namespace KaihenKit.FaceAnim
             var sm = new AnimatorStateMachine { name = "Kaihen Blink", hideFlags = HideFlags.HideInHierarchy };
             AssetDatabase.AddObjectToAsset(sm, ctx.ctrl);
             ctx.ctrl.AddLayer(new AnimatorControllerLayer { name = "Kaihen Blink", stateMachine = sm, defaultWeight = 1f });
+            MmdOff(ctx, sm);
 
             // 待つ時間を少しずつ変えて、規則的に見えないように（秒）
             float[] waits = { 3.2f, 4.6f, 2.5f, 3.9f, 5.2f, 2.9f };

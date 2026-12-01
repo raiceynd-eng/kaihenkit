@@ -90,7 +90,8 @@ namespace KaihenKit.FaceAnim
                     EditorGUILayout.HelpBox("まばたきのシェイプキーを選んでください（両目を閉じるキー）。", MessageType.Warning);
                     return;
                 }
-                GUILayout.Label("アップロードのときだけ VRChat 標準のまばたきを切って、こちらのまばたきを使います（アバター本体は変えません）。目線はそのまま動きます。",
+                GUILayout.Label("アップロードのときだけ VRChat 標準のまばたきを切って、こちらのまばたきを使います（アバター本体は変えません）。目線はそのまま動きます。" +
+                          (s.mmdOff ? "\nMMD ワールドでは、まばたきもダンス側に任せます（⚙ 設定で変えられます）。" : ""),
                     EditorStyles.wordWrappedMiniLabel);
             }
 

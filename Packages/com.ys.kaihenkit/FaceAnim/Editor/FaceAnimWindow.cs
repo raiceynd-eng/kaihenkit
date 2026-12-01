@@ -416,6 +416,7 @@ namespace KaihenKit.FaceAnim
             float tr = EditorGUILayout.Slider(new GUIContent("表情の切り替わり（秒）", "0 だとパッと切り替わります。0.1〜0.2 くらいがなめらかです"), s.transition, 0f, 1f);
             bool fw = EditorGUILayout.Toggle(new GUIContent("Fist は握り具合で強さを変える", "コントローラーのトリガーを握るほど、表情が強くなります"), s.fistWeight);
             EditorGUILayout.LabelField("まばたき", "「😑 まばたき」タブで設定します", EditorStyles.miniLabel);
+            bool mmd = EditorGUILayout.Toggle(new GUIContent("MMD ワールドでは止める", "MMD ワールドで踊るときは、表情とまばたきをダンス側に任せます（こちらの表情・まばたきが重ならないように）"), s.mmdOff);
             bool sm = EditorGUILayout.Toggle(new GUIContent("口を動かす表情では口パクを止める", "口の形を変える表情のときだけ、しゃべったときの口パクを止めて、口の形が崩れないようにします"), s.stopMouth);
             int wd = EditorGUILayout.Popup(new GUIContent("Write Defaults", "自動にすると、アバターの FX に合わせます"), s.writeDefaults,
                 new[] { "自動（今は " + (FaceAnimBuilder.DetectWriteDefaults(_avatar) ? "ON" : "OFF") + "）", "ON", "OFF" });
@@ -428,6 +429,7 @@ namespace KaihenKit.FaceAnim
                 s.transition = tr;
                 s.fistWeight = fw;
                 s.stopMouth = sm;
+                s.mmdOff = mmd;
                 s.writeDefaults = wd;
                 s.includeFxFaceKeys = fk;
                 s.menuName = mn;
