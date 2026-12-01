@@ -19,6 +19,7 @@ namespace KaihenKit.Core
             public string time;
             public long lastTicks;
             public bool package;
+            public bool read;            // 既読（NEW の印を出さない）
             public List<string> guids = new List<string>();
         }
 
@@ -31,7 +32,7 @@ namespace KaihenKit.Core
         const string FilePath = "Library/KaihenKit/recent_imports.json";
         const string EnabledKey = "KaihenKit.RecentImport.Enabled";
         const string InPkgKey = "KaihenKit.RecentImport.InPackage";
-        const int KeepBatches = 10;
+        const int KeepBatches = 500;   // 履歴に残す回数（NEW の印は直近の ColoredBatches 回分だけ）
         const int ColoredBatches = 3;
 
         // NEW の色（直近3回分とも同じ色）
@@ -118,6 +119,7 @@ namespace KaihenKit.Core
             if (_store == null) return;
             for (int i = 0; i < Math.Min(ColoredBatches, _store.batches.Count); i++)
             {
+                if (_store.batches[i].read) continue;
                 foreach (var g in _store.batches[i].guids)
                 {
                     if (_fileRank.ContainsKey(g)) continue;
@@ -289,6 +291,12 @@ namespace KaihenKit.Core
         }
 
         [MenuItem(M + "NEW の印を消す（全部既読にする）", priority = 820)]
+        internal static void MarkAllRead()
+        {
+            foreach (var b in S.batches) b.read = true;
+            QueueSave();
+        }
+
         static void Clear()
         {
             S.batches.Clear();
@@ -305,7 +313,7 @@ namespace KaihenKit.Core
             var b = S.batches[i];
             return (b.name, b.time, b.package, b.guids);
         }
-        internal static Color? BatchColor(int i) => i < ColoredBatches ? NewColor : (Color?)null;
+        internal static Color? BatchColor(int i) => i < ColoredBatches && !S.batches[i].read ? NewColor : (Color?)null;
 
         internal static void ClearAll() => Clear();
     }
@@ -347,8 +355,10 @@ namespace KaihenKit.Core
             for (int i = 0; i < n; i++)
             {
                 var (name, time, package, guids) = RecentImportHighlight.GetBatch(i);
-                var paths = guids.Select(AssetDatabase.GUIDToAssetPath).Where(p => !string.IsNullOrEmpty(p)).ToList();
                 bool searching = !string.IsNullOrEmpty(_search);
+                // 閉じている物はファイルの場所を調べない（履歴が多くても軽く）
+                bool need = searching || _open.Contains(i);
+                var paths = need ? guids.Select(AssetDatabase.GUIDToAssetPath).Where(p => !string.IsNullOrEmpty(p)).ToList() : null;
                 var shown = searching ? paths.Where(p => p.IndexOf(_search, StringComparison.OrdinalIgnoreCase) >= 0).ToList() : paths;
                 if (searching && shown.Count == 0) continue;
 
@@ -360,14 +370,14 @@ namespace KaihenKit.Core
                         var dot = GUILayoutUtility.GetRect(10, 16, GUILayout.Width(10));
                         if (col.HasValue) EditorGUI.DrawRect(new Rect(dot.x, dot.y + 4, 8, 8), col.Value);
                         bool open = _open.Contains(i) || searching;
-                        bool nopen = EditorGUILayout.Foldout(open, $"{time}　{name}（{paths.Count} ファイル）", true, EditorStyles.foldoutHeader);
+                        bool nopen = EditorGUILayout.Foldout(open, $"{time}　{name}（{guids.Count} ファイル）", true, EditorStyles.foldoutHeader);
                         if (!searching && nopen != open)
                         {
                             if (nopen) _open.Add(i);
                             else _open.Remove(i);
                         }
                         if (GUILayout.Button(new GUIContent("全部選択", "このインポートのファイルを全部選択します"), EditorStyles.miniButton, GUILayout.Width(60)))
-                            SelectPaths(paths);
+                            SelectPaths(paths ?? guids.Select(AssetDatabase.GUIDToAssetPath).Where(p => !string.IsNullOrEmpty(p)).ToList());
                     }
                     if (!(_open.Contains(i) || searching)) continue;
                     if (shown.Count == 0) GUILayout.Label("　（ファイルはもうありません）", EditorStyles.miniLabel);
@@ -379,8 +389,10 @@ namespace KaihenKit.Core
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button("NEW の印を消す（全部既読にする）", GUILayout.Width(220)) &&
-                    EditorUtility.DisplayDialog("最近のインポート", "NEW の印と履歴を全部消しますか？", "消す", "やめる"))
+                if (GUILayout.Button(new GUIContent("NEW の印を消す（既読にする）", "履歴は残したまま、NEW の印だけ消します"), GUILayout.Width(200)))
+                    RecentImportHighlight.MarkAllRead();
+                if (GUILayout.Button("履歴を全部消す", GUILayout.Width(100)) &&
+                    EditorUtility.DisplayDialog("最近のインポート", "履歴と NEW の印を全部消しますか？", "消す", "やめる"))
                     RecentImportHighlight.ClearAll();
             }
         }
