@@ -34,13 +34,8 @@ namespace KaihenKit.Core
         const int KeepBatches = 10;
         const int ColoredBatches = 3;
 
-        // 新しい順：緑 → 青 → 紫
-        static readonly Color[] Colors =
-        {
-            new Color(0.25f, 0.85f, 0.35f),
-            new Color(0.30f, 0.60f, 1.00f),
-            new Color(0.75f, 0.45f, 1.00f),
-        };
+        // NEW の色（直近3回分とも同じ色）
+        static readonly Color NewColor = new Color(0.92f, 0.33f, 0.30f);
 
         static readonly string[] Skip =
         {
@@ -219,7 +214,7 @@ namespace KaihenKit.Core
         }
 
         // ───── 描画 ─────
-        // ファイル：「NEW」のバッジ（新しい順に 緑 → 青 → 紫）。フォルダー：中に新しいファイルがある印に小さい丸
+        // ファイル：「NEW」のバッジ。フォルダー：中に新しいファイルがある印に小さい丸
         static GUIStyle _badge, _dot;
 
         static void OnItemGUI(string guid, Rect rect)
@@ -245,7 +240,7 @@ namespace KaihenKit.Core
                 };
                 _dot = new GUIStyle(EditorStyles.miniLabel) { fontSize = 9, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(0, 0, 0, 0) };
             }
-            var c = Colors[rank];
+            var c = NewColor;
             bool list = rect.height <= 20f;
 
             if (folder)
@@ -265,7 +260,7 @@ namespace KaihenKit.Core
                 ? new Rect(rect.xMax - w - 3f, rect.y + (rect.height - h) * 0.5f, w, h)
                 : new Rect(rect.x + rect.width - w - 1f, rect.y + 1f, w, h);
             EditorGUI.DrawRect(new Rect(r.x - 1f, r.y - 1f, r.width + 2f, r.height + 2f), new Color(0f, 0f, 0f, 0.35f));
-            EditorGUI.DrawRect(r, c * 0.85f + new Color(0, 0, 0, 0.15f));
+            EditorGUI.DrawRect(r, c);
             GUI.Label(r, "NEW", _badge);
         }
 
@@ -310,7 +305,7 @@ namespace KaihenKit.Core
             var b = S.batches[i];
             return (b.name, b.time, b.package, b.guids);
         }
-        internal static Color? BatchColor(int i) => i < ColoredBatches ? Colors[i] : (Color?)null;
+        internal static Color? BatchColor(int i) => i < ColoredBatches ? NewColor : (Color?)null;
 
         internal static void ClearAll() => Clear();
     }
