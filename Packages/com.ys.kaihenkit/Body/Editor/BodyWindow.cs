@@ -39,7 +39,7 @@ namespace KaihenKit.Body
         static readonly float[] Steps = { 0.0005f, 0.001f, 0.005f, 0.01f };
         const string LegacyPresetFile = "ProjectSettings/KaihenKit_BodyPresets.json";
 
-        /// <summary>体型プリセットは全プロジェクト共通（%LOCALAPPDATA%/AssetCatalogTool）</summary>
+        /// <summary>前の版の「ボーンごと」の体型プリセット（全プロジェクト共通。今は かんたん体型 のプリセットへ引っ越す）</summary>
         static string PresetFile
         {
             get
@@ -49,7 +49,7 @@ namespace KaihenKit.Body
                     string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AssetCatalogTool");
                     Directory.CreateDirectory(d);
                     string f = Path.Combine(d, "body_presets.json");
-                    if (!File.Exists(f) && File.Exists(LegacyPresetFile)) File.Copy(LegacyPresetFile, f);
+                    if (!File.Exists(f) && !File.Exists(Path.ChangeExtension(f, ".moved.json")) && File.Exists(LegacyPresetFile)) File.Copy(LegacyPresetFile, f);
                     return f;
                 }
                 catch
@@ -69,7 +69,7 @@ namespace KaihenKit.Body
         [Serializable]
         class Preset
         {
-            public string name;
+            public string name = "";
             public List<BoneScale> bones = new List<BoneScale>();
         }
 
@@ -86,8 +86,6 @@ namespace KaihenKit.Body
         bool _axis;
         Vector2 _scroll;
         readonly List<Transform> _extra = new List<Transform>();
-        PresetData _presets;
-        string _presetName = "体型1";
         int _step = 1;
         bool _worldSpace;
         static Vector3 s_copyPos, s_copyRot, s_copyScale;
@@ -109,15 +107,42 @@ namespace KaihenKit.Body
             _extra.Clear();
             if (_anim != null && _anim.isHuman)
             {
-                // 胸・お尻など、よく使う非ヒューマノイドのボーンを名前で探す
-                var chest = _anim.GetBoneTransform(HumanBodyBones.UpperChest) ?? _anim.GetBoneTransform(HumanBodyBones.Chest);
-                var hips = _anim.GetBoneTransform(HumanBodyBones.Hips);
-                foreach (var t in a.GetComponentsInChildren<Transform>(true))
-                {
-                    if (t.parent != chest && t.parent != hips) continue;
-                    if (KitUtil.HasAny(t.name, new[] { "breast", "bust", "oppai", "胸", "butt", "hip_", "尻" }) && !_extra.Contains(t)) _extra.Add(t);
-                }
+                // 胸・お尻など、よく使う非ヒューマノイドのボーンを名前で探す（Breast_root の下の Breast_L/R のように深くても）
+                foreach (var t in FindExtraBones(true).Concat(FindExtraBones(false)))
+                    if (!_extra.Contains(t)) _extra.Add(t);
             }
+        }
+
+        static readonly string[] BreastWords = { "breast", "bust", "oppai", "chichi", "胸", "乳" };
+        static readonly string[] ButtWords = { "butt", "hip_", "尻", "oshiri", "ketsu", "glute" };
+        static readonly string[] EndWords = { "end", "tip", "nub", "_null" };
+
+        /// <summary>胸（breast=true）かお尻のボーン。左右のペアがあれば、いちばん浅いペアを選ぶ</summary>
+        List<Transform> FindExtraBones(bool breast)
+        {
+            var root = breast
+                ? (_anim.GetBoneTransform(HumanBodyBones.UpperChest) ?? _anim.GetBoneTransform(HumanBodyBones.Chest))
+                : _anim.GetBoneTransform(HumanBodyBones.Hips);
+            if (root == null) return new List<Transform>();
+            // 首・肩・腕（胸の場合）、背骨・脚（お尻の場合）の下は探さない
+            var skip = (breast
+                    ? new[] { HumanBodyBones.Neck, HumanBodyBones.LeftShoulder, HumanBodyBones.RightShoulder, HumanBodyBones.LeftUpperArm, HumanBodyBones.RightUpperArm }
+                    : new[] { HumanBodyBones.Spine, HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg })
+                .Select(b => _anim.GetBoneTransform(b)).Where(t => t != null).ToList();
+            var words = breast ? BreastWords : ButtWords;
+            var m = root.GetComponentsInChildren<Transform>(true)
+                .Where(t => t != root && !skip.Any(k => t.IsChildOf(k)))
+                .Where(t => KitUtil.HasAny(t.name, words) && !KitUtil.HasAny(t.name, EndWords))
+                .ToList();
+            if (m.Count == 0) return m;
+            var paired = m.Where(t => { var o = MirrorOf(t); return o != null && o != t && m.Contains(o); }).ToList();
+            if (paired.Count > 0)
+            {
+                int d = paired.Min(Depth);
+                return paired.Where(t => Depth(t) == d).ToList();
+            }
+            // ペアが無ければ、いちばん上の物
+            return m.Where(t => !m.Any(o => o != t && t.IsChildOf(o))).ToList();
         }
 
         void OnSelectionChange()
@@ -127,6 +152,7 @@ namespace KaihenKit.Body
 
         void OnGUI()
         {
+            if (GUIUtility.hotControl == 0) _dragGroup = -1;
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUI.BeginChangeCheck();
@@ -198,7 +224,10 @@ namespace KaihenKit.Body
             var s = ScaleOf(t);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button(label, EditorStyles.label, GUILayout.Width(130))) { Selection.activeTransform = t; EditorGUIUtility.PingObject(t); }
+                bool managed = EasyManages(t);
+                var lc = new GUIContent(managed ? label + " ＊" : label,
+                    managed ? "かんたん体型でも変えている骨です。ここで変えた分は、かんたん体型の上に足されます（かんたん体型を動かしても消えません）" : null);
+                if (GUILayout.Button(lc, EditorStyles.label, GUILayout.Width(130))) { Selection.activeTransform = t; EditorGUIUtility.PingObject(t); }
                 EditorGUI.BeginChangeCheck();
                 Vector3 ns = s;
                 if (_axis)
@@ -210,16 +239,19 @@ namespace KaihenKit.Body
                     float u = EditorGUILayout.Slider((s.x + s.y + s.z) / 3f, 0.5f, 1.5f);
                     if (Mathf.Abs(u - (s.x + s.y + s.z) / 3f) > 1e-5f) ns = new Vector3(u, u, u);
                 }
+                var mt = _mirror ? MirrorOf(t) : null;
                 if (EditorGUI.EndChangeCheck())
-                {
-                    SetScale(t, ns);
-                    if (_mirror) SetScale(MirrorOf(t), ns);
-                }
+                    ManualEdit(new[] { t, mt }, () =>
+                    {
+                        SetScale(t, ns);
+                        SetScale(mt, ns);
+                    }, "体型");
                 if (GUILayout.Button("1", EditorStyles.miniButton, GUILayout.Width(20)))
-                {
-                    SetScale(t, Vector3.one);
-                    if (_mirror) SetScale(MirrorOf(t), Vector3.one);
-                }
+                    ManualEdit(new[] { t, mt }, () =>
+                    {
+                        SetScale(t, Vector3.one);
+                        SetScale(mt, Vector3.one);
+                    }, "体型");
             }
         }
 
@@ -255,83 +287,18 @@ namespace KaihenKit.Body
             }
 
             GUILayout.Space(6);
-            GUILayout.Label("体型プリセット", EditorStyles.boldLabel);
-            LoadPresets();
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                _presetName = EditorGUILayout.TextField(_presetName);
-                if (GUILayout.Button("今の体型を保存", GUILayout.Width(110))) SavePreset(_presetName);
-            }
-            foreach (var p in _presets.presets.ToList())
-            {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    GUILayout.Label(p.name + "（" + p.bones.Count + "）");
-                    if (GUILayout.Button("適用", GUILayout.Width(50))) ApplyPreset(p);
-                    if (GUILayout.Button("×", GUILayout.Width(22)))
-                    {
-                        _presets.presets.Remove(p);
-                        WritePresets();
-                    }
-                }
-            }
+            EditorGUILayout.HelpBox("体型プリセット（ここで変えた大きさも含めて保存できます）は「かんたん体型」タブにまとめました。", MessageType.None);
             if (GUILayout.Button("全部リセット（Scale Adjuster を外す）"))
             {
                 if (EditorUtility.DisplayDialog("体型", "このアバターの Scale Adjuster を全部外しますか？", "外す", "やめる"))
-                    foreach (var a in _avatar.GetComponentsInChildren<ModularAvatarScaleAdjuster>(true)) Undo.DestroyObjectImmediate(a);
+                {
+                    var all = _avatar.GetComponentsInChildren<ModularAvatarScaleAdjuster>(true);
+                    ManualEdit(all.Select(a => a.transform), () =>
+                    {
+                        foreach (var a in all) Undo.DestroyObjectImmediate(a);
+                    }, "体型");
+                }
             }
-        }
-
-        void LoadPresets()
-        {
-            if (_presets != null) return;
-            try
-            {
-                _presets = File.Exists(PresetFile) ? JsonUtility.FromJson<PresetData>(File.ReadAllText(PresetFile)) : null;
-            }
-            catch
-            {
-                _presets = null;
-            }
-            if (_presets == null) _presets = new PresetData();
-        }
-
-        void WritePresets()
-        {
-            try
-            {
-                File.WriteAllText(PresetFile, JsonUtility.ToJson(_presets, true));
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[体型] プリセットを保存できませんでした: " + ex.Message);
-            }
-        }
-
-        void SavePreset(string name)
-        {
-            var p = new Preset { name = string.IsNullOrEmpty(name) ? "体型" : name };
-            foreach (var a in _avatar.GetComponentsInChildren<ModularAvatarScaleAdjuster>(true))
-                p.bones.Add(new BoneScale { path = KitUtil.RelativePath(a.transform, _avatar.transform), scale = a.Scale });
-            _presets.presets.RemoveAll(x => x.name == p.name);
-            _presets.presets.Add(p);
-            WritePresets();
-            ShowNotification(new GUIContent("保存しました"));
-        }
-
-        void ApplyPreset(Preset p)
-        {
-            foreach (var a in _avatar.GetComponentsInChildren<ModularAvatarScaleAdjuster>(true))
-                if (!p.bones.Any(b => b.path == KitUtil.RelativePath(a.transform, _avatar.transform)))
-                    SetScale(a.transform, Vector3.one);
-            int missing = 0;
-            foreach (var b in p.bones)
-            {
-                var t = _avatar.transform.Find(b.path);
-                if (t == null) { missing++; continue; }
-                SetScale(t, b.scale);
-            }
-            ShowNotification(new GUIContent(missing > 0 ? "適用しました（見つからないボーン " + missing + " 個）" : "適用しました"));
         }
 
         // ═════════════ 位置調整パッド ═════════════
@@ -370,8 +337,8 @@ namespace KaihenKit.Body
             }
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("1% 大きく")) { Undo.RecordObject(t, "位置調整"); t.localScale *= 1.01f; }
-                if (GUILayout.Button("1% 小さく")) { Undo.RecordObject(t, "位置調整"); t.localScale /= 1.01f; }
+                if (GUILayout.Button("1% 大きく")) ManualEdit(new[] { t }, () => { Undo.RecordObject(t, "位置調整"); t.localScale *= 1.01f; }, "位置調整");
+                if (GUILayout.Button("1% 小さく")) ManualEdit(new[] { t }, () => { Undo.RecordObject(t, "位置調整"); t.localScale /= 1.01f; }, "位置調整");
             }
 
             GUILayout.Space(6);
@@ -385,11 +352,14 @@ namespace KaihenKit.Body
                 {
                     if (GUILayout.Button("貼り付け"))
                     {
-                        foreach (var x in Selection.transforms)
+                        ManualEdit(Selection.transforms, () =>
                         {
-                            Undo.RecordObject(x, "位置調整");
-                            x.localPosition = s_copyPos; x.localEulerAngles = s_copyRot; x.localScale = s_copyScale;
-                        }
+                            foreach (var x in Selection.transforms)
+                            {
+                                Undo.RecordObject(x, "位置調整");
+                                x.localPosition = s_copyPos; x.localEulerAngles = s_copyRot; x.localScale = s_copyScale;
+                            }
+                        }, "位置調整");
                     }
                 }
             }
@@ -397,24 +367,27 @@ namespace KaihenKit.Body
             {
                 if (GUILayout.Button("Prefab の元の位置に戻す"))
                 {
-                    PrefabUtility.RevertObjectOverride(t, InteractionMode.UserAction);
+                    ManualEdit(new[] { t }, () => PrefabUtility.RevertObjectOverride(t, InteractionMode.UserAction), "位置調整");
                 }
             }
             EditorGUILayout.HelpBox("髪を動かすと、髪がアバターの「バウンズ（表示範囲の箱）」からはみ出して、角度によって消えることがあります。\n" +
                                     "その場合は Tools > 改変キット > バウンズ・明るさ統一 で直せます。", MessageType.None);
         }
 
-        static void PadButton(string label, Transform t, Vector3 worldDelta)
+        void PadButton(string label, Transform t, Vector3 worldDelta)
         {
             if (!GUILayout.Button(label, GUILayout.Height(28))) return;
-            foreach (var x in Selection.transforms)
+            ManualEdit(Selection.transforms, () =>
             {
-                Undo.RecordObject(x, "位置調整");
-                x.position += worldDelta;
-            }
+                foreach (var x in Selection.transforms)
+                {
+                    Undo.RecordObject(x, "位置調整");
+                    x.position += worldDelta;
+                }
+            }, "位置調整");
         }
 
-        static void RotButton(string label, Transform t, Vector3 axis, float deg)
+        void RotButton(string label, Transform t, Vector3 axis, float deg)
         {
             if (!GUILayout.Button(label)) return;
             foreach (var x in Selection.transforms)

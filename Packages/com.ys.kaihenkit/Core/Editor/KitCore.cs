@@ -214,6 +214,17 @@ namespace KaihenKit.Core
 
         Vector2 _scroll;
 
+        void OnEnable()
+        {
+            KitVersion.Checked += Repaint;
+            KitVersion.CheckIfDue();
+        }
+
+        void OnDisable()
+        {
+            KitVersion.Checked -= Repaint;
+        }
+
         [MenuItem(KitUtil.MenuRoot + "ホーム", priority = 0)]
         static void Open()
         {
@@ -224,7 +235,17 @@ namespace KaihenKit.Core
 
         void OnGUI()
         {
-            GUILayout.Label("改変キット", new GUIStyle(EditorStyles.boldLabel) { fontSize = 15 });
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label("改変キット", new GUIStyle(EditorStyles.boldLabel) { fontSize = 15 });
+                GUILayout.FlexibleSpace();
+                var cur = KitVersion.Current;
+                GUILayout.Label(cur != null ? "v" + cur : "（VCC 以外で導入）", EditorStyles.miniLabel);
+                if (GUILayout.Button(new GUIContent("更新を確認", "GitHub に新しい版があるか確認します"), EditorStyles.miniButton, GUILayout.Width(72)))
+                    KitVersion.CheckIfDue(true);
+            }
+            if (KitVersion.HasUpdate)
+                EditorGUILayout.HelpBox("新しい版 " + KitVersion.Latest + " があります。VCC（または ALCOM）の「Manage Project」で改変キットを更新してください。", MessageType.Info);
             GUILayout.Label("使いたいツールを押してください。Hierarchy の EO / 表示ボタンは常に有効です。", EditorStyles.wordWrappedMiniLabel);
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
             foreach (var t in Tools)

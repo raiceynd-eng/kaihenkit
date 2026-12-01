@@ -62,7 +62,11 @@ namespace KaihenKit.FaceAnim
                 StopPreview();
                 return;
             }
-            FacePose.Apply(_avatar, clip);
+            if (!FacePose.Apply(_avatar, clip))
+            {
+                ShowNotification(new GUIContent("Animation ウィンドウのプレビュー中は使えません"));
+                return;
+            }
             _previewing = clip;
         }
 
@@ -404,7 +408,8 @@ namespace KaihenKit.FaceAnim
             EditorGUI.BeginChangeCheck();
             float tr = EditorGUILayout.Slider(new GUIContent("表情の切り替わり（秒）", "0 だとパッと切り替わります。0.1〜0.2 くらいがなめらかです"), s.transition, 0f, 1f);
             bool fw = EditorGUILayout.Toggle(new GUIContent("Fist は握り具合で強さを変える", "コントローラーのトリガーを握るほど、表情が強くなります"), s.fistWeight);
-            bool sb = EditorGUILayout.Toggle(new GUIContent("表情中はまばたきを止める", "目を閉じる表情などで、まばたきが重ならないようにします"), s.stopBlink);
+            bool sb = EditorGUILayout.Toggle(new GUIContent("目を動かす表情ではまばたきを止める", "目を閉じる・細めるなど、目のシェイプキーを動かす表情のときだけ、まばたきと目の動きを止めます"), s.stopBlink);
+            bool sm = EditorGUILayout.Toggle(new GUIContent("口を動かす表情では口パクを止める", "口の形を変える表情のときだけ、しゃべったときの口パクを止めて、口の形が崩れないようにします"), s.stopMouth);
             int wd = EditorGUILayout.Popup(new GUIContent("Write Defaults", "自動にすると、アバターの FX に合わせます"), s.writeDefaults,
                 new[] { "自動（今は " + (FaceAnimBuilder.DetectWriteDefaults(_avatar) ? "ON" : "OFF") + "）", "ON", "OFF" });
             bool fk = EditorGUILayout.Toggle(new GUIContent("元の表情を上書きする", "アバターに元からある表情（FX）で動くシェイプキーも、こちらの表情で上書きします。元の表情と混ざるのを防ぎます"), s.includeFxFaceKeys);
@@ -416,6 +421,7 @@ namespace KaihenKit.FaceAnim
                 s.transition = tr;
                 s.fistWeight = fw;
                 s.stopBlink = sb;
+                s.stopMouth = sm;
                 s.writeDefaults = wd;
                 s.includeFxFaceKeys = fk;
                 s.menuName = mn;

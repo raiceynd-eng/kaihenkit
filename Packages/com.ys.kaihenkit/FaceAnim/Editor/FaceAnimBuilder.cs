@@ -69,6 +69,82 @@ namespace KaihenKit.FaceAnim
             return n;
         }
 
+        // ───── 表情が目・口を動かすか ─────
+        static (HashSet<string> eye, HashSet<string> mouth) DescriptorShapes(GameObject avatar)
+        {
+            var eye = new HashSet<string>();
+            var mouth = new HashSet<string>();
+            var d = avatar != null ? avatar.GetComponent<VRCAvatarDescriptor>() : null;
+            if (d == null) return (eye, mouth);
+            try
+            {
+                var el = d.customEyeLookSettings;
+                var mesh = el.eyelidsSkinnedMesh != null ? el.eyelidsSkinnedMesh.sharedMesh : null;
+                if (mesh != null && el.eyelidsBlendshapes != null)
+                    foreach (var i in el.eyelidsBlendshapes)
+                        if (i >= 0 && i < mesh.blendShapeCount) eye.Add(mesh.GetBlendShapeName(i));
+            }
+            catch
+            {
+                // 設定が無い
+            }
+            if (d.VisemeBlendShapes != null)
+                foreach (var n in d.VisemeBlendShapes)
+                    if (!string.IsNullOrEmpty(n)) mouth.Add(n);
+            return (eye, mouth);
+        }
+
+        static IEnumerable<AnimationClip> ClipsIn(Motion m)
+        {
+            if (m is AnimationClip c) yield return c;
+            else if (m is BlendTree bt)
+                foreach (var ch in bt.children)
+                    foreach (var x in ClipsIn(ch.motion))
+                        yield return x;
+        }
+
+        static bool IsMouthName(string n)
+        {
+            var l = n.ToLowerInvariant();
+            if (KitUtil.HasAny(l, new[] { "mouth", "vrc.v_", "jaw", "tongue", "teeth", "lip", "口", "舌", "歯", "唇" })) return true;
+            // 「あ」「い」「う」「え」「お」だけの名前（口の形）
+            var t = n.Trim().Replace("_", "").Replace(" ", "");
+            return t.Length == 1 && "あいうえおアイウエオ".IndexOf(t[0]) >= 0;
+        }
+
+        static bool IsEyeName(string n)
+        {
+            return KitUtil.HasAny(n.ToLowerInvariant(), new[] { "eye", "blink", "wink", "まばたき", "目", "瞳", "まぶた", "瞼", "閉じ", "ウィンク", "ｳｨﾝｸ", "ジト", "なごみ", "笑い" });
+        }
+
+        /// <summary>この表情が、目・口のシェイプキーを（元の顔から）動かすか</summary>
+        static (bool eyes, bool mouth) MovesFace(Ctx ctx, Motion m)
+        {
+            var (eyeSet, mouthSet) = DescriptorShapes(ctx.avatar);
+            bool eyes = false, mouth = false;
+            foreach (var clip in ClipsIn(m))
+            {
+                if (clip == null) continue;
+                foreach (var b in AnimationUtility.GetCurveBindings(clip))
+                {
+                    if (b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                    string n = b.propertyName.Substring(11);
+                    bool isEye = eyeSet.Contains(n) || IsEyeName(n);
+                    bool isMouth = mouthSet.Contains(n) || IsMouthName(n);
+                    if ((!isEye || eyes) && (!isMouth || mouth)) continue;
+                    var curve = AnimationUtility.GetEditorCurve(clip, b);
+                    if (curve == null) continue;
+                    float def = ctx.defaults != null && ctx.defaults.TryGetValue(b, out var dv) ? dv : 0f;
+                    bool moved = curve.keys.Any(k => Mathf.Abs(k.value - def) > 1f);
+                    if (!moved) continue;
+                    if (isEye) eyes = true;
+                    if (isMouth) mouth = true;
+                    if (eyes && mouth) return (true, true);
+                }
+            }
+            return (eyes, mouth);
+        }
+
         static AnimationClip ClipOf(Motion m)
         {
             if (m is AnimationClip c) return c;
@@ -266,11 +342,16 @@ namespace KaihenKit.FaceAnim
                 col++;
                 st.motion = motion();
                 st.writeDefaultValues = ctx.wd;
-                if (s.stopBlink)
+                if (s.stopBlink || s.stopMouth)
                 {
+                    // 目を動かす表情だけまばたきを止め、口を動かす表情だけ口パクを止める（待機に戻ったら両方とも元どおり）
+                    var (eyes, mouth) = isIdle ? (false, false) : MovesFace(ctx, st.motion);
                     var tc = st.AddStateMachineBehaviour<VRCAnimatorTrackingControl>();
-                    var mode = isIdle ? VRC_AnimatorTrackingControl.TrackingType.Tracking : VRC_AnimatorTrackingControl.TrackingType.Animation;
-                    tc.trackingEyes = mode;
+                    const VRC_AnimatorTrackingControl.TrackingType Track = VRC_AnimatorTrackingControl.TrackingType.Tracking;
+                    const VRC_AnimatorTrackingControl.TrackingType Anim = VRC_AnimatorTrackingControl.TrackingType.Animation;
+                    const VRC_AnimatorTrackingControl.TrackingType Keep = VRC_AnimatorTrackingControl.TrackingType.NoChange;
+                    tc.trackingEyes = !s.stopBlink ? Keep : eyes ? Anim : Track;
+                    tc.trackingMouth = !s.stopMouth ? Keep : mouth ? Anim : Track;
                 }
                 states[key] = st;
                 return st;
@@ -531,15 +612,7 @@ namespace KaihenKit.FaceAnim
         public static Texture2D CaptureFace(GameObject avatar, AnimationClip clip, int size = 256)
         {
             if (avatar == null || clip == null) return null;
-            try
-            {
-                FacePose.Apply(avatar, clip);
-                return IconCapture.CaptureFace(avatar, size, new Color(0.16f, 0.16f, 0.19f, 1f));
-            }
-            finally
-            {
-                FacePose.Stop();
-            }
+            return FacePose.With(avatar, clip, () => IconCapture.CaptureFace(avatar, size, new Color(0.16f, 0.16f, 0.19f, 1f)));
         }
     }
 }

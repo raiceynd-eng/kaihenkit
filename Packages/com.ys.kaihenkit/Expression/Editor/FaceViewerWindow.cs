@@ -127,7 +127,11 @@ namespace KaihenKit.Expression
         void Preview(AnimationClip clip)
         {
             if (_avatar == null || clip == null) return;
-            FacePose.Apply(_avatar, clip);
+            if (!FacePose.Apply(_avatar, clip))
+            {
+                ShowNotification(new GUIContent("Animation ウィンドウのプレビュー中は使えません"));
+                return;
+            }
             _previewing = clip;
         }
 
@@ -139,17 +143,8 @@ namespace KaihenKit.Expression
 
         Texture2D Thumb(AnimationClip clip)
         {
-            try
-            {
-                FacePose.Apply(_avatar, clip);
-                return IconCapture.CaptureFace(_avatar, 160, Bgs[_bg], _zoom, _wholeHead);
-            }
-            finally
-            {
-                // 見ている表情に戻す（見ていなければ元の顔に）
-                if (_previewing != null) FacePose.Apply(_avatar, _previewing);
-                else FacePose.Stop();
-            }
+            // 撮り終わったら、見ている表情（なければ元の顔）に戻る
+            return FacePose.With(_avatar, clip, () => IconCapture.CaptureFace(_avatar, 160, Bgs[_bg], _zoom, _wholeHead));
         }
 
         void Pump()

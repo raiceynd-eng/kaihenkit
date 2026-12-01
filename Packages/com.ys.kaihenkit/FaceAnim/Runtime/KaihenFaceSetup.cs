@@ -45,7 +45,8 @@ namespace KaihenKit.FaceAnim
         public int handPriority;          // 0: 右手優先 1: 左手優先
         public bool priorityMenu;         // ゲーム内のメニューでも優先する手を切り替えられる
         public bool fistWeight = true;    // Fist は握り具合で強さが変わる
-        public bool stopBlink = true;     // 表情中はまばたき・目の動きを止める
+        public bool stopBlink = true;     // 目を動かす表情では、まばたき・目の動きを止める
+        public bool stopMouth = true;     // 口を動かす表情では、口パク（リップシンク）を止める
         public int writeDefaults;         // 0: 自動 1: ON 2: OFF
         public bool includeFxFaceKeys = true; // 元の FX の表情で動くシェイプキーも上書きする
         public string menuName = "表情";

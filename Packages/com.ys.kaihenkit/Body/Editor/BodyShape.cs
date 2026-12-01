@@ -280,8 +280,11 @@ namespace KaihenKit.Body
                         case Kind.Length:
                         {
                             // すぐ下の関節を全部、骨の向きに離す（胸 → 首と両肩、など）
+                            // 骨の向きの成分だけ伸ばす（胴を伸ばしても肩幅は変わらない）
+                            var m = Vector3.one;
+                            m[LengthAxis(t)] = v;
                             foreach (var ch in HumanChildren(t))
-                                list.Add(new Change { t = ch, op = Op.MulPos, v = new Vector3(v, v, v) });
+                                list.Add(new Change { t = ch, op = Op.MulPos, v = m });
                             break;
                         }
                         case Kind.BoneScale:
@@ -433,6 +436,61 @@ namespace KaihenKit.Body
             SceneView.RepaintAll();
         }
 
+        // ───────────── 手で変えた分を記録に取り込む ─────────────
+        /// <summary>かんたん体型が記録している骨か（＝スライダーを動かすと当て直される骨）</summary>
+        bool EasyManages(Transform t)
+        {
+            var s = Shape(false);
+            return s != null && t != null && (s.adjusters.Any(o => o.t == t) || s.transforms.Any(o => o.t == t));
+        }
+
+        static Vector3 SafeDiv(Vector3 a, Vector3 b)
+        {
+            return new Vector3(Mathf.Abs(b.x) > 1e-6f ? a.x / b.x : 1f, Mathf.Abs(b.y) > 1e-6f ? a.y / b.y : 1f, Mathf.Abs(b.z) > 1e-6f ? a.z / b.z : 1f);
+        }
+
+        /// <summary>
+        /// 「ボーンごと」タブや位置調整パッドで手で変えるときに使う。
+        /// かんたん体型が記録している骨なら、手で変えた分を「元の状態」にも足しておく
+        /// （そうしないと、次にスライダーを動かしたときに手で変えた分が消える）。
+        /// </summary>
+        void ManualEdit(IEnumerable<Transform> targets, Action edit, string undoName)
+        {
+            var s = Shape(false);
+            var ts = targets.Where(t => t != null).Distinct().ToList();
+            var before = ts.ToDictionary(t => t, t => (pos: t.localPosition, scale: t.localScale, adj: ScaleOf(t)));
+            BeginShapeUndo(undoName);
+            if (s != null) Undo.RecordObject(s, undoName);
+            edit();
+            if (s != null)
+            {
+                bool changed = false;
+                foreach (var t in ts)
+                {
+                    if (t == null) continue;
+                    var b = before[t];
+                    var tr = s.transforms.FirstOrDefault(o => o.t == t);
+                    if (tr != null && (t.localPosition != b.pos || t.localScale != b.scale))
+                    {
+                        // 体型で動かした後の位置からのずれを、元の位置にも足す（長さの倍率は元の位置にかかるので、比で戻す）
+                        tr.pos += t.localPosition - b.pos;
+                        tr.scale = Vector3.Scale(tr.scale, SafeDiv(t.localScale, b.scale));
+                        changed = true;
+                    }
+                    var ar = s.adjusters.FirstOrDefault(o => o.t == t);
+                    var now = ScaleOf(t);
+                    if (ar != null && now != b.adj)
+                    {
+                        ar.scale = Vector3.Scale(ar.scale, SafeDiv(now, b.adj));
+                        if ((ar.scale - Vector3.one).sqrMagnitude > 1e-8f) ar.existed = true;
+                        changed = true;
+                    }
+                }
+                if (changed) EditorUtility.SetDirty(s);
+            }
+            EndShapeUndo();
+        }
+
         void ResetShape()
         {
             var s = Shape(false);
@@ -452,6 +510,7 @@ namespace KaihenKit.Body
             if (_avatar == null) { EditorGUILayout.HelpBox("アバターを指定してください。", MessageType.Info); return; }
             if (_anim == null || !_anim.isHuman) { EditorGUILayout.HelpBox("ヒューマノイドの Animator が見つかりません。", MessageType.Warning); return; }
             HookScene();
+            if (GUIUtility.hotControl == 0) _dragGroup = -1;
             var s = Shape(false);
 
             // プリセット
@@ -464,6 +523,7 @@ namespace KaihenKit.Body
                 {
                     if (GUILayout.Button(p.name, GUILayout.Height(24)))
                     {
+                        BeginShapeUndo("体型プリセット");
                         var sh = Shape(true);
                         Undo.RecordObject(sh, "体型プリセット");
                         sh.values.Clear();
@@ -472,7 +532,9 @@ namespace KaihenKit.Body
                             var c = Ctls.FirstOrDefault(x => x.id == id);
                             if (c != null) Set(sh, c, v);
                         }
+                        _showOriginal = false;
                         ApplyShape();
+                        EndShapeUndo();
                     }
                     if (++col % 3 == 0)
                     {
@@ -548,19 +610,45 @@ namespace KaihenKit.Body
                         EditorUtility.DisplayDialog("かんたん体型", "かんたん体型で変えたところを、全部変える前に戻しますか？", "戻す", "やめる"))
                         ResetShape();
             }
+            if (s != null && Ctls.Any(c => Mathf.Abs(Get(s, c) - c.def) > 1e-4f))
+                using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
+                {
+                    GUILayout.Label("体型を変えたら、最後にバウンズ（表示範囲）を合わせ直すと、角度によって体や服が消えるのを防げます。", EditorStyles.wordWrappedMiniLabel);
+                    if (GUILayout.Button("バウンズを\n合わせ直す", GUILayout.Width(84), GUILayout.Height(32)))
+                        EditorApplication.ExecuteMenuItem(KitUtil.MenuRoot + "バウンズ・明るさ統一");
+                }
             EditorGUILayout.HelpBox(
                 "・太さ・大きさは MA Scale Adjuster で変えます（その部分だけ。非破壊）\n" +
                 "・長さは関節の位置を、頭・手・足はその骨ごとの大きさを変えます。変える前の状態はアバターの「かんたん体型の記録」に残るので、「全部元に戻す」でいつでも戻せます",
                 MessageType.None);
         }
 
+        int _dragGroup = -1;
+
+        /// <summary>ドラッグ1回を Undo 1回にまとめる</summary>
+        void BeginShapeUndo(string name = "かんたん体型")
+        {
+            if (_dragGroup >= 0 && GUIUtility.hotControl != 0) return;
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName(name);
+            _dragGroup = Undo.GetCurrentGroup();
+        }
+
+        void EndShapeUndo()
+        {
+            if (_dragGroup >= 0) Undo.CollapseUndoOperations(_dragGroup);
+            if (GUIUtility.hotControl == 0) _dragGroup = -1;
+        }
+
         void SetAndApply(Ctl c, float v)
         {
+            BeginShapeUndo();
             var s = Shape(true);
             Undo.RecordObject(s, "かんたん体型");
             Set(s, c, v);
             _showOriginal = false;
             ApplyShape();
+            EndShapeUndo();
         }
 
         // ───────────── 自分のプリセット（全プロジェクト共通・JSON で人に渡せる） ─────────────
@@ -569,6 +657,7 @@ namespace KaihenKit.Body
         {
             public string name;
             public List<KaihenBodyShape.Value> values = new List<KaihenBodyShape.Value>();
+            public List<BoneScale> bones = new List<BoneScale>();   // 「ボーンごと」で手で変えた大きさ（Scale Adjuster。かんたん体型の分は含まない）
         }
 
         [Serializable]
@@ -583,20 +672,13 @@ namespace KaihenKit.Body
 
         void DrawEasyPresets()
         {
-            if (_easy == null)
-            {
-                try { _easy = File.Exists(EasyPresetFile) ? JsonUtility.FromJson<EasyPresetData>(File.ReadAllText(EasyPresetFile)) : new EasyPresetData(); }
-                catch { _easy = new EasyPresetData(); }
-            }
+            if (_easy == null) LoadEasy();
             foreach (var p in _easy.presets.ToList())
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (GUILayout.Button(p.name, EditorStyles.miniButtonLeft))
                     {
-                        var sh = Shape(true);
-                        Undo.RecordObject(sh, "体型プリセット");
-                        sh.values = p.values.Select(v => new KaihenBodyShape.Value { id = v.id, v = v.v }).ToList();
-                        ApplyShape();
+                        ApplyEasyPreset(p);
                     }
                     if (GUILayout.Button(new GUIContent("書き出し", "JSON に書き出して、人に渡せます"), EditorStyles.miniButtonMid, GUILayout.Width(56)))
                     {
@@ -612,12 +694,12 @@ namespace KaihenKit.Body
             using (new EditorGUILayout.HorizontalScope())
             {
                 _easyName = EditorGUILayout.TextField(_easyName);
-                using (new EditorGUI.DisabledScope(Shape(false) == null))
-                    if (GUILayout.Button("今の体型を保存", EditorStyles.miniButtonLeft, GUILayout.Width(96)))
+                if (GUILayout.Button("今の体型を保存", EditorStyles.miniButtonLeft, GUILayout.Width(96)))
                     {
                         _easy.presets.RemoveAll(x => x.name == _easyName);
-                        _easy.presets.Add(new EasyPreset { name = _easyName, values = Shape(false).values.Select(v => new KaihenBodyShape.Value { id = v.id, v = v.v }).ToList() });
+                        _easy.presets.Add(CurrentAsPreset(_easyName));
                         SaveEasy();
+                        ShowNotification(new GUIContent("保存しました"));
                     }
                 if (GUILayout.Button(new GUIContent("読み込み", "書き出した体型プリセット（JSON）を読み込みます"), EditorStyles.miniButtonRight, GUILayout.Width(60)))
                 {
@@ -627,8 +709,10 @@ namespace KaihenKit.Body
                         try
                         {
                             var p = JsonUtility.FromJson<EasyPreset>(File.ReadAllText(path));
-                            if (p != null && p.values != null)
+                            if (p != null && (p.values != null || p.bones != null))
                             {
+                                if (p.values == null) p.values = new List<KaihenBodyShape.Value>();
+                                if (p.bones == null) p.bones = new List<BoneScale>();
                                 if (string.IsNullOrEmpty(p.name)) p.name = Path.GetFileNameWithoutExtension(path);
                                 _easy.presets.RemoveAll(x => x.name == p.name);
                                 _easy.presets.Add(p);
@@ -642,6 +726,95 @@ namespace KaihenKit.Body
                     }
                 }
             }
+        }
+
+        void LoadEasy()
+        {
+            try { _easy = File.Exists(EasyPresetFile) ? JsonUtility.FromJson<EasyPresetData>(File.ReadAllText(EasyPresetFile)) : null; }
+            catch { _easy = null; }
+            if (_easy == null) _easy = new EasyPresetData();
+            foreach (var p in _easy.presets)
+            {
+                if (p.values == null) p.values = new List<KaihenBodyShape.Value>();
+                if (p.bones == null) p.bones = new List<BoneScale>();
+            }
+
+            // 前の版の「ボーンごと」のプリセット（body_presets.json）を、こちらへ引っ越す
+            try
+            {
+                var old = PresetFile;
+                if (!File.Exists(old)) return;
+                var data = JsonUtility.FromJson<PresetData>(File.ReadAllText(old));
+                if (data != null)
+                {
+                    foreach (var op in data.presets)
+                    {
+                        if (op == null || string.IsNullOrEmpty(op.name)) continue;
+                        string name = _easy.presets.Any(x => x.name == op.name) ? op.name + "（ボーンごと）" : op.name;
+                        _easy.presets.Add(new EasyPreset { name = name, bones = op.bones ?? new List<BoneScale>() });
+                    }
+                    SaveEasy();
+                }
+                File.Move(old, Path.ChangeExtension(old, ".moved.json"));
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[改変キット] 前の体型プリセットを引っ越せませんでした: " + ex.Message);
+            }
+        }
+
+        /// <summary>今の体型（スライダーの値＋手で変えた Scale Adjuster）</summary>
+        EasyPreset CurrentAsPreset(string name)
+        {
+            var p = new EasyPreset { name = string.IsNullOrEmpty(name) ? "体型" : name };
+            var s = Shape(false);
+            if (s != null) p.values = s.values.Select(v => new KaihenBodyShape.Value { id = v.id, v = v.v }).ToList();
+            var seen = new HashSet<Transform>();
+            if (s != null)
+                foreach (var o in s.adjusters.Where(o => o.t != null))
+                {
+                    // かんたん体型の骨は、かんたん体型をかける前の大きさ（手で変えた分を含む）
+                    seen.Add(o.t);
+                    if ((o.scale - Vector3.one).sqrMagnitude > 1e-8f)
+                        p.bones.Add(new BoneScale { path = KitUtil.RelativePath(o.t, _avatar.transform), scale = o.scale });
+                }
+            foreach (var a in _avatar.GetComponentsInChildren<ModularAvatarScaleAdjuster>(true))
+                if (!seen.Contains(a.transform))
+                    p.bones.Add(new BoneScale { path = KitUtil.RelativePath(a.transform, _avatar.transform), scale = a.Scale });
+            return p;
+        }
+
+        void ApplyEasyPreset(EasyPreset p)
+        {
+            BeginShapeUndo("体型プリセット");
+            var sh = Shape(true);
+            Undo.RecordObject(sh, "体型プリセット");
+            sh.values = (p.values ?? new List<KaihenBodyShape.Value>()).Select(v => new KaihenBodyShape.Value { id = v.id, v = v.v }).ToList();
+            int missing = 0;
+            if (p.bones != null && p.bones.Count > 0)
+            {
+                var map = new Dictionary<Transform, Vector3>();
+                foreach (var b in p.bones)
+                {
+                    var t = _avatar.transform.Find(b.path);
+                    if (t == null) missing++;
+                    else map[t] = b.scale;
+                }
+                // かんたん体型の骨は「かける前の大きさ」を、それ以外は Scale Adjuster をそのまま
+                foreach (var o in sh.adjusters.Where(o => o.t != null))
+                {
+                    o.scale = map.TryGetValue(o.t, out var v) ? v : Vector3.one;
+                    if ((o.scale - Vector3.one).sqrMagnitude > 1e-8f) o.existed = true;
+                }
+                foreach (var a in _avatar.GetComponentsInChildren<ModularAvatarScaleAdjuster>(true))
+                    if (!map.ContainsKey(a.transform) && !EasyManages(a.transform)) SetScale(a.transform, Vector3.one);
+                foreach (var kv in map)
+                    if (!EasyManages(kv.Key)) SetScale(kv.Key, kv.Value);
+            }
+            _showOriginal = false;
+            ApplyShape();
+            EndShapeUndo();
+            if (missing > 0) ShowNotification(new GUIContent("見つからないボーンが " + missing + " 個ありました"));
         }
 
         void SaveEasy()
@@ -667,6 +840,7 @@ namespace KaihenKit.Body
         void OnSceneShape(SceneView sv)
         {
             if (this == null || _tab != 0 || !_sceneHandles || _avatar == null || _anim == null || !_anim.isHuman) return;
+            if (GUIUtility.hotControl == 0) _dragGroup = -1;
             var s = Shape(false);
             var style = new GUIStyle(EditorStyles.miniBoldLabel) { normal = { textColor = Color.white }, alignment = TextAnchor.MiddleCenter };
             var bg = new GUIStyle(EditorStyles.helpBox);
