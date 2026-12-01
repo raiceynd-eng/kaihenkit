@@ -3,6 +3,7 @@
     "rootNamespace": "",
     "references": [
         "KaihenKit.Core.Editor",
+        "KaihenKit.Body.Runtime",
         "nadena.dev.modular-avatar.core"
     ],
     "includePlatforms": [

@@ -1,0 +1,705 @@
+// 体型・位置調整：かんたん体型
+// 「胸の大きさ」「脚の長さ」「小顔」のような分かりやすいスライダーで体型を変える。
+// ・太さ・大きさ … MA Scale Adjuster（その部分だけ。子の骨や服には影響しない）
+// ・長さ        … 関節の位置を伸ばす（先の骨はそのままの大きさで、位置だけ離れる）
+// ・頭・手・足  … その骨ごと拡大縮小（髪やアクセも一緒に）
+// 変える前の状態は KaihenBodyShape に記録するので、いつでも元に戻せる。着せている衣装の骨にも同じ変更をする。
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using KaihenKit.Core;
+using nadena.dev.modular_avatar.core;
+using UnityEditor;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+using HB = UnityEngine.HumanBodyBones;
+
+namespace KaihenKit.Body
+{
+    public partial class BodyWindow
+    {
+        // ───────────── スライダーの定義 ─────────────
+        enum Kind
+        {
+            Thick,      // 骨の向きに直角な2軸（太さ）… Scale Adjuster
+            Size,       // 3軸とも … Scale Adjuster
+            Width,      // 左右方向だけ … Scale Adjuster
+            Length,     // 子の関節の位置を伸ばす
+            BoneScale,  // その骨ごと拡大縮小（子も一緒）
+            Spread,     // 外側へずらす（cm）
+            Raise,      // 上へずらす（cm）
+        }
+
+        class Ctl
+        {
+            public string id, label, cat, tip;
+            public Kind kind;
+            public HB[] bones;          // 対象（左右は自動で両方）
+            public bool breast, butt;   // 名前で探す骨
+            public float min = 0.8f, max = 1.2f, def = 1f;
+            public bool cm => kind == Kind.Spread || kind == Kind.Raise;
+        }
+
+        static readonly string[] Cats = { "全体", "頭・首", "胴体", "胸", "腕", "脚", "手足" };
+
+        static readonly Ctl[] Ctls =
+        {
+            new Ctl { id = "whole", cat = "全体", label = "全体の大きさ", kind = Kind.BoneScale, bones = new[] { HB.Hips }, min = 0.7f, max = 1.3f, tip = "体全体を大きく・小さく。足は床に、目の高さはビューポイントに自動で合わせます" },
+            new Ctl { id = "head", cat = "頭・首", label = "頭の大きさ（小顔）", kind = Kind.BoneScale, bones = new[] { HB.Head }, min = 0.8f, max = 1.2f, tip = "髪や頭のアクセも一緒に大きさが変わります" },
+            new Ctl { id = "neckLen", cat = "頭・首", label = "首の長さ", kind = Kind.Length, bones = new[] { HB.Neck }, min = 0.6f, max = 1.6f },
+            new Ctl { id = "neckThick", cat = "頭・首", label = "首の太さ", kind = Kind.Thick, bones = new[] { HB.Neck }, min = 0.7f, max = 1.3f },
+            new Ctl { id = "torsoLen", cat = "胴体", label = "胴の長さ", kind = Kind.Length, bones = new[] { HB.Spine, HB.Chest }, min = 0.85f, max = 1.2f },
+            new Ctl { id = "shoulder", cat = "胴体", label = "肩幅", kind = Kind.Length, bones = new[] { HB.LeftShoulder }, min = 0.8f, max = 1.25f },
+            new Ctl { id = "chestThick", cat = "胴体", label = "胸板・背中の厚み", kind = Kind.Thick, bones = new[] { HB.Chest }, min = 0.85f, max = 1.2f },
+            new Ctl { id = "waist", cat = "胴体", label = "ウエスト（小さいほどくびれる）", kind = Kind.Thick, bones = new[] { HB.Spine }, min = 0.75f, max = 1.2f },
+            new Ctl { id = "hip", cat = "胴体", label = "腰・お尻の幅", kind = Kind.Width, bones = new[] { HB.Hips }, min = 0.85f, max = 1.3f },
+            new Ctl { id = "butt", cat = "胴体", label = "お尻の大きさ", kind = Kind.Size, butt = true, min = 0.7f, max = 1.6f, tip = "お尻のボーンがあるアバターだけ" },
+            new Ctl { id = "bust", cat = "胸", label = "胸の大きさ", kind = Kind.Size, breast = true, min = 0.5f, max = 2.0f },
+            new Ctl { id = "bustSpread", cat = "胸", label = "胸の間隔（cm）", kind = Kind.Spread, breast = true, min = -3f, max = 3f, def = 0f },
+            new Ctl { id = "bustRaise", cat = "胸", label = "胸の高さ（cm）", kind = Kind.Raise, breast = true, min = -3f, max = 3f, def = 0f },
+            new Ctl { id = "armLen", cat = "腕", label = "腕の長さ", kind = Kind.Length, bones = new[] { HB.LeftUpperArm, HB.LeftLowerArm }, min = 0.85f, max = 1.2f },
+            new Ctl { id = "upperArm", cat = "腕", label = "二の腕の太さ", kind = Kind.Thick, bones = new[] { HB.LeftUpperArm }, min = 0.75f, max = 1.35f },
+            new Ctl { id = "forearm", cat = "腕", label = "前腕の太さ", kind = Kind.Thick, bones = new[] { HB.LeftLowerArm }, min = 0.75f, max = 1.35f },
+            new Ctl { id = "legLen", cat = "脚", label = "脚の長さ", kind = Kind.Length, bones = new[] { HB.LeftUpperLeg, HB.LeftLowerLeg }, min = 0.8f, max = 1.25f, tip = "足は自動で床に合わせます" },
+            new Ctl { id = "thigh", cat = "脚", label = "太もも", kind = Kind.Thick, bones = new[] { HB.LeftUpperLeg }, min = 0.75f, max = 1.45f },
+            new Ctl { id = "calf", cat = "脚", label = "ふくらはぎ", kind = Kind.Thick, bones = new[] { HB.LeftLowerLeg }, min = 0.75f, max = 1.35f },
+            new Ctl { id = "hand", cat = "手足", label = "手の大きさ", kind = Kind.BoneScale, bones = new[] { HB.LeftHand }, min = 0.8f, max = 1.25f },
+            new Ctl { id = "foot", cat = "手足", label = "足の大きさ", kind = Kind.BoneScale, bones = new[] { HB.LeftFoot }, min = 0.8f, max = 1.25f },
+        };
+
+        // 内蔵のプリセット（作者のおすすめの目安。全部の値は後から動かせる）
+        static readonly (string name, (string id, float v)[] vals)[] BuiltinPresets =
+        {
+            ("お姉さん", new[] { ("legLen", 1.06f), ("head", 0.94f), ("waist", 0.92f), ("bust", 1.15f), ("neckLen", 1.05f), ("hip", 1.04f) }),
+            ("グラマー", new[] { ("bust", 1.35f), ("hip", 1.12f), ("butt", 1.2f), ("thigh", 1.12f), ("waist", 0.88f) }),
+            ("ムチムチ", new[] { ("thigh", 1.22f), ("calf", 1.1f), ("hip", 1.12f), ("butt", 1.25f), ("upperArm", 1.1f), ("bust", 1.2f) }),
+            ("モデル", new[] { ("legLen", 1.1f), ("head", 0.92f), ("armLen", 1.04f), ("waist", 0.9f), ("neckLen", 1.06f), ("shoulder", 1.03f) }),
+            ("小顔", new[] { ("head", 0.9f) }),
+            ("幼い体型", new[] { ("head", 1.12f), ("legLen", 0.86f), ("armLen", 0.92f), ("bust", 0.7f), ("hand", 0.9f), ("foot", 0.9f), ("neckLen", 0.85f) }),
+        };
+
+        int _cat;
+        bool _sceneHandles = true;
+        bool _showOriginal;
+        bool _shapeHooked;
+
+        // ───────────── 記録 ─────────────
+        KaihenBodyShape Shape(bool create)
+        {
+            if (_avatar == null) return null;
+            var s = _avatar.GetComponent<KaihenBodyShape>();
+            if (s == null && create)
+            {
+                s = Undo.AddComponent<KaihenBodyShape>(_avatar);
+                CaptureBase(s);
+            }
+            return s;
+        }
+
+        float Get(KaihenBodyShape s, Ctl c)
+        {
+            if (s == null) return c.def;
+            var v = s.values.FirstOrDefault(x => x.id == c.id);
+            return v != null ? v.v : c.def;
+        }
+
+        void Set(KaihenBodyShape s, Ctl c, float v)
+        {
+            var e = s.values.FirstOrDefault(x => x.id == c.id);
+            if (e == null) s.values.Add(e = new KaihenBodyShape.Value { id = c.id });
+            e.v = v;
+        }
+
+        void CaptureBase(KaihenBodyShape s)
+        {
+            s.hasBase = true;
+            s.baseFloorY = FloorY();
+            s.baseEyeLocal = _avatar.transform.InverseTransformPoint(EyePos());
+            var d = _avatar.GetComponent<VRCAvatarDescriptor>();
+            if (d != null) s.baseView = d.ViewPosition;
+        }
+
+        float FloorY()
+        {
+            float y = float.MaxValue;
+            foreach (var b in new[] { HB.LeftToes, HB.RightToes, HB.LeftFoot, HB.RightFoot })
+            {
+                var t = _anim.GetBoneTransform(b);
+                if (t != null) y = Mathf.Min(y, _avatar.transform.InverseTransformPoint(t.position).y);
+            }
+            return y == float.MaxValue ? 0f : y;
+        }
+
+        Vector3 EyePos()
+        {
+            var l = _anim.GetBoneTransform(HB.LeftEye);
+            var r = _anim.GetBoneTransform(HB.RightEye);
+            if (l != null && r != null) return (l.position + r.position) * 0.5f;
+            var h = _anim.GetBoneTransform(HB.Head);
+            return h != null ? h.position + _avatar.transform.up * 0.08f : _avatar.transform.position;
+        }
+
+        // ───────────── 対象の骨 ─────────────
+        static HB? MirrorBone(HB b)
+        {
+            string n = b.ToString();
+            if (n.StartsWith("Left")) return (HB)Enum.Parse(typeof(HB), "Right" + n.Substring(4));
+            return null;
+        }
+
+        /// <summary>このスライダーが動かす骨（左右両方）</summary>
+        List<Transform> TargetsOf(Ctl c)
+        {
+            var list = new List<Transform>();
+            if (c.breast || c.butt)
+            {
+                foreach (var t in _extra)
+                {
+                    bool isBreast = KitUtil.HasAny(t.name, new[] { "breast", "bust", "oppai", "胸" });
+                    bool isButt = KitUtil.HasAny(t.name, new[] { "butt", "hip_", "尻", "oshiri" });
+                    if ((c.breast && isBreast) || (c.butt && isButt)) list.Add(t);
+                }
+                return list;
+            }
+            foreach (var b in c.bones)
+            {
+                var t = _anim.GetBoneTransform(b);
+                if (t != null) list.Add(t);
+                var m = MirrorBone(b);
+                if (m.HasValue)
+                {
+                    var mt = _anim.GetBoneTransform(m.Value);
+                    if (mt != null) list.Add(mt);
+                }
+            }
+            return list;
+        }
+
+        /// <summary>骨の次の関節（長さを伸ばすときに動かす物）</summary>
+        Transform NextJoint(Transform bone)
+        {
+            // ヒューマノイドの親子をたどって、すぐ下のヒューマノイドの骨
+            Transform best = null;
+            foreach (HB b in Enum.GetValues(typeof(HB)))
+            {
+                if (b == HB.LastBone) continue;
+                var t = _anim.GetBoneTransform(b);
+                if (t == null || t == bone || !t.IsChildOf(bone)) continue;
+                // いちばん近い（階層が浅い）もの。Spine の下は Chest、Chest の下は UpperChest か Neck
+                if (best == null || Depth(t) < Depth(best)) best = t;
+            }
+            return best;
+        }
+
+        /// <summary>親がこの骨そのものの、ヒューマノイドの骨</summary>
+        List<Transform> HumanChildren(Transform bone)
+        {
+            var res = new List<Transform>();
+            foreach (HB b in Enum.GetValues(typeof(HB)))
+            {
+                if (b == HB.LastBone) continue;
+                var t = _anim.GetBoneTransform(b);
+                if (t != null && t.parent == bone && !res.Contains(t)) res.Add(t);
+            }
+            return res;
+        }
+
+        static int Depth(Transform t)
+        {
+            int d = 0;
+            for (; t != null; t = t.parent) d++;
+            return d;
+        }
+
+        /// <summary>骨の長さ方向（ローカル軸）。0:X 1:Y 2:Z</summary>
+        int LengthAxis(Transform bone)
+        {
+            // すぐ下の関節の向きを足し合わせる（胸なら首と両肩 → 左右が打ち消し合って「上」）
+            Vector3 v = Vector3.zero;
+            foreach (var ch in HumanChildren(bone)) v += ch.localPosition;
+            if (v.sqrMagnitude < 1e-10f)
+            {
+                var next = NextJoint(bone);
+                v = next != null ? bone.InverseTransformPoint(next.position) : Vector3.up;
+            }
+            v = new Vector3(Mathf.Abs(v.x), Mathf.Abs(v.y), Mathf.Abs(v.z));
+            return v.x >= v.y && v.x >= v.z ? 0 : v.y >= v.z ? 1 : 2;
+        }
+
+        /// <summary>アバターの左右方向にいちばん近いローカル軸</summary>
+        int SideAxis(Transform bone)
+        {
+            var r = _avatar.transform.right;
+            float x = Mathf.Abs(Vector3.Dot(bone.right, r)), y = Mathf.Abs(Vector3.Dot(bone.up, r)), z = Mathf.Abs(Vector3.Dot(bone.forward, r));
+            return x >= y && x >= z ? 0 : y >= z ? 1 : 2;
+        }
+
+        // ───────────── 当てる ─────────────
+        enum Op { MulPos, MulScale, AddWorld, Adjust }
+
+        struct Change
+        {
+            public Transform t;
+            public Op op;
+            public Vector3 v;
+        }
+
+        /// <summary>全部のスライダーから、骨ごとの変更を作る</summary>
+        List<Change> BuildChanges(KaihenBodyShape s, bool original)
+        {
+            var list = new List<Change>();
+            if (original) return list;
+            foreach (var c in Ctls)
+            {
+                float v = Get(s, c);
+                if (Mathf.Abs(v - c.def) < 1e-4f) continue;
+                foreach (var t in TargetsOf(c))
+                {
+                    switch (c.kind)
+                    {
+                        case Kind.Thick:
+                        {
+                            int a = LengthAxis(t);
+                            var m = new Vector3(v, v, v);
+                            m[a] = 1f;
+                            list.Add(new Change { t = t, op = Op.Adjust, v = m });
+                            break;
+                        }
+                        case Kind.Size:
+                            list.Add(new Change { t = t, op = Op.Adjust, v = new Vector3(v, v, v) });
+                            break;
+                        case Kind.Width:
+                        {
+                            var m = Vector3.one;
+                            m[SideAxis(t)] = v;
+                            list.Add(new Change { t = t, op = Op.Adjust, v = m });
+                            break;
+                        }
+                        case Kind.Length:
+                        {
+                            // すぐ下の関節を全部、骨の向きに離す（胸 → 首と両肩、など）
+                            foreach (var ch in HumanChildren(t))
+                                list.Add(new Change { t = ch, op = Op.MulPos, v = new Vector3(v, v, v) });
+                            break;
+                        }
+                        case Kind.BoneScale:
+                            list.Add(new Change { t = t, op = Op.MulScale, v = new Vector3(v, v, v) });
+                            break;
+                        case Kind.Spread:
+                        {
+                            // 体の中心から外へ
+                            float side = Mathf.Sign(Vector3.Dot(t.position - _avatar.transform.position, _avatar.transform.right));
+                            list.Add(new Change { t = t, op = Op.AddWorld, v = _avatar.transform.right * side * v * 0.01f });
+                            break;
+                        }
+                        case Kind.Raise:
+                            list.Add(new Change { t = t, op = Op.AddWorld, v = _avatar.transform.up * v * 0.01f });
+                            break;
+                    }
+                }
+            }
+            return list;
+        }
+
+        /// <summary>衣装の、同じ名前の骨（MA Merge Armature の prefix/suffix を考える）</summary>
+        List<Transform> Counterparts(Transform avatarBone)
+        {
+            var res = new List<Transform>();
+            foreach (var mm in _avatar.GetComponentsInChildren<ModularAvatarMergeArmature>(true))
+            {
+                var target = mm.mergeTargetObject != null ? mm.mergeTargetObject.transform : null;
+                if (target == null || !avatarBone.IsChildOf(target) || mm.transform.IsChildOf(target)) continue;
+                var path = new List<string>();
+                for (var t = avatarBone; t != target; t = t.parent) path.Insert(0, t.name);
+                Transform cur = mm.transform;
+                foreach (var n in path)
+                {
+                    var next = cur.Find((mm.prefix ?? "") + n + (mm.suffix ?? "")) ?? cur.Find(n);
+                    if (next == null)
+                    {
+                        cur = null;
+                        break;
+                    }
+                    cur = next;
+                }
+                if (cur != null && cur != avatarBone) res.Add(cur);
+            }
+            return res;
+        }
+
+        void RecordTransform(KaihenBodyShape s, Transform t)
+        {
+            if (t == null || s.transforms.Any(o => o.t == t)) return;
+            s.transforms.Add(new KaihenBodyShape.OrigTransform { t = t, pos = t.localPosition, scale = t.localScale });
+        }
+
+        void RecordAdjuster(KaihenBodyShape s, Transform t)
+        {
+            if (t == null || s.adjusters.Any(o => o.t == t)) return;
+            var a = t.GetComponent<ModularAvatarScaleAdjuster>();
+            s.adjusters.Add(new KaihenBodyShape.OrigAdjuster { t = t, existed = a != null, scale = a != null ? a.Scale : Vector3.one });
+        }
+
+        /// <summary>記録してある元の状態に戻してから、スライダーの値を全部当て直す</summary>
+        void ApplyShape(bool original = false)
+        {
+            var s = Shape(false);
+            if (s == null || _anim == null) return;
+            Undo.RecordObject(s, "かんたん体型");
+            var changes = BuildChanges(s, original);
+
+            // 衣装の骨にも同じ変更
+            if (s.syncOutfits && !original)
+            {
+                var extra = new List<Change>();
+                // 太さ（Scale Adjuster）は、アップロード時に衣装の骨が体の骨へ合体してから効くので、衣装側には付けない
+                // （両方に付けると二重にかかる）。位置・大きさは合体前にそろっている必要があるので、衣装側にも当てる
+                foreach (var c in changes.Where(c => c.op != Op.Adjust))
+                    foreach (var o in Counterparts(c.t))
+                        extra.Add(new Change { t = o, op = c.op, v = c.v });
+                changes.AddRange(extra);
+            }
+
+            // 元の状態を記録（はじめて触る物だけ）
+            foreach (var c in changes)
+                if (c.op == Op.Adjust) RecordAdjuster(s, c.t);
+                else RecordTransform(s, c.t);
+            var hips = _anim.GetBoneTransform(HB.Hips);
+            RecordTransform(s, hips);
+            foreach (var o in Counterparts(hips)) RecordTransform(s, o);
+
+            // 1) 全部元に戻す
+            foreach (var o in s.transforms.Where(o => o.t != null))
+            {
+                Undo.RecordObject(o.t, "かんたん体型");
+                o.t.localPosition = o.pos;
+                o.t.localScale = o.scale;
+            }
+            var adjMul = new Dictionary<Transform, Vector3>();
+            foreach (var o in s.adjusters.Where(o => o.t != null)) adjMul[o.t] = Vector3.one;
+
+            // 2) 変更を当てる
+            foreach (var c in changes)
+            {
+                switch (c.op)
+                {
+                    case Op.MulPos: c.t.localPosition = Vector3.Scale(c.t.localPosition, c.v); break;
+                    case Op.MulScale: c.t.localScale = Vector3.Scale(c.t.localScale, c.v); break;
+                    case Op.AddWorld: c.t.position += c.v; break;
+                    case Op.Adjust: adjMul[c.t] = Vector3.Scale(adjMul.TryGetValue(c.t, out var m) ? m : Vector3.one, c.v); break;
+                }
+            }
+            foreach (var o in s.adjusters.Where(o => o.t != null))
+            {
+                var target = Vector3.Scale(o.scale, adjMul[o.t]);
+                var a = o.t.GetComponent<ModularAvatarScaleAdjuster>();
+                if (!o.existed && (target - Vector3.one).sqrMagnitude < 1e-8f)
+                {
+                    if (a != null) Undo.DestroyObjectImmediate(a);
+                    continue;
+                }
+                if (a == null) a = Undo.AddComponent<ModularAvatarScaleAdjuster>(o.t.gameObject);
+                Undo.RecordObject(a, "かんたん体型");
+                a.Scale = target;
+                EditorUtility.SetDirty(a);
+            }
+
+            // 3) 足を床に合わせる（腰ごと上下）
+            if (s.floorFix && s.hasBase && hips != null && !original)
+            {
+                float dy = s.baseFloorY - FloorY();
+                if (Mathf.Abs(dy) > 1e-5f)
+                {
+                    var w = _avatar.transform.TransformVector(new Vector3(0, dy, 0));
+                    hips.position += w;
+                    if (s.syncOutfits)
+                        foreach (var o in Counterparts(hips)) o.position += w;
+                }
+            }
+
+            // 4) ビューポイントを目の位置に合わせる
+            var d = _avatar.GetComponent<VRCAvatarDescriptor>();
+            if (d != null && s.hasBase)
+            {
+                Undo.RecordObject(d, "かんたん体型");
+                d.ViewPosition = s.viewFix && !original
+                    ? s.baseView + (_avatar.transform.InverseTransformPoint(EyePos()) - s.baseEyeLocal)
+                    : s.baseView;
+                EditorUtility.SetDirty(d);
+            }
+            EditorUtility.SetDirty(s);
+            SceneView.RepaintAll();
+        }
+
+        void ResetShape()
+        {
+            var s = Shape(false);
+            if (s == null) return;
+            Undo.SetCurrentGroupName("かんたん体型を元に戻す");
+            int g = Undo.GetCurrentGroup();
+            Undo.RecordObject(s, "かんたん体型");
+            s.values.Clear();
+            ApplyShape(true);
+            Undo.DestroyObjectImmediate(s);
+            Undo.CollapseUndoOperations(g);
+        }
+
+        // ───────────── 画面 ─────────────
+        void DrawEasy()
+        {
+            if (_avatar == null) { EditorGUILayout.HelpBox("アバターを指定してください。", MessageType.Info); return; }
+            if (_anim == null || !_anim.isHuman) { EditorGUILayout.HelpBox("ヒューマノイドの Animator が見つかりません。", MessageType.Warning); return; }
+            HookScene();
+            var s = Shape(false);
+
+            // プリセット
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                GUILayout.Label("プリセット（押すと、その体型の目安になります。あとから全部動かせます）", EditorStyles.miniBoldLabel);
+                int col = 0;
+                EditorGUILayout.BeginHorizontal();
+                foreach (var p in BuiltinPresets)
+                {
+                    if (GUILayout.Button(p.name, GUILayout.Height(24)))
+                    {
+                        var sh = Shape(true);
+                        Undo.RecordObject(sh, "体型プリセット");
+                        sh.values.Clear();
+                        foreach (var (id, v) in p.vals)
+                        {
+                            var c = Ctls.FirstOrDefault(x => x.id == id);
+                            if (c != null) Set(sh, c, v);
+                        }
+                        ApplyShape();
+                    }
+                    if (++col % 3 == 0)
+                    {
+                        EditorGUILayout.EndHorizontal();
+                        EditorGUILayout.BeginHorizontal();
+                    }
+                }
+                EditorGUILayout.EndHorizontal();
+                DrawEasyPresets();
+            }
+
+            // 部位
+            _cat = GUILayout.Toolbar(_cat, Cats, GUILayout.Height(26));
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _sceneHandles = GUILayout.Toggle(_sceneHandles, new GUIContent("シーンにハンドルを出す", "選んでいる部位の骨に、ドラッグで変えられる印と % を出します"), EditorStyles.miniButton);
+                bool so = GUILayout.Toggle(_showOriginal, new GUIContent("元の体型と比べる", "押している間、変える前の体型を表示します"), EditorStyles.miniButton);
+                if (so != _showOriginal)
+                {
+                    _showOriginal = so;
+                    ApplyShape(_showOriginal);
+                }
+            }
+
+            bool any = false;
+            foreach (var c in Ctls.Where(c => c.cat == Cats[_cat]))
+            {
+                var targets = TargetsOf(c);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label(new GUIContent(c.label, c.tip), GUILayout.Width(190));
+                    if (targets.Count == 0)
+                    {
+                        GUILayout.Label(c.breast ? "胸のボーンが見つかりません（「ボーンごと」タブで追加できます）" : c.butt ? "お尻のボーンがありません" : "この骨がありません",
+                            EditorStyles.miniLabel);
+                        continue;
+                    }
+                    any = true;
+                    float v = Get(s, c);
+                    EditorGUI.BeginChangeCheck();
+                    float nv = EditorGUILayout.Slider(v, c.min, c.max);
+                    GUILayout.Label(c.cm ? "" : Mathf.RoundToInt(nv * 100) + "%", EditorStyles.miniLabel, GUILayout.Width(36));
+                    if (EditorGUI.EndChangeCheck()) SetAndApply(c, nv);
+                    if (GUILayout.Button(new GUIContent("↺", "この項目だけ元に戻す"), EditorStyles.miniButton, GUILayout.Width(22))) SetAndApply(c, c.def);
+                }
+            }
+            if (!any) EditorGUILayout.HelpBox("この部位で動かせる骨が見つかりません。", MessageType.Info);
+
+            GUILayout.Space(6);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                var sh = s;
+                bool floor = sh == null || sh.floorFix, view = sh == null || sh.viewFix, sync = sh == null || sh.syncOutfits;
+                EditorGUI.BeginChangeCheck();
+                floor = EditorGUILayout.ToggleLeft(new GUIContent("足を床に合わせる", "脚の長さや全体の大きさを変えても、足が床から浮いたり沈んだりしないようにします"), floor);
+                view = EditorGUILayout.ToggleLeft(new GUIContent("ビューポイントを目に合わせる", "目の高さが変わったら、VRChat の視点の位置も合わせます"), view);
+                sync = EditorGUILayout.ToggleLeft(new GUIContent("着せている衣装にも同じ変更をする", "MA Merge Armature の衣装の骨にも、長さ・頭・手足の変更を当てて、服が体に合うようにします（太さの変更はアップロード時に服にも効きます）"), sync);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    var sh2 = Shape(true);
+                    Undo.RecordObject(sh2, "かんたん体型");
+                    sh2.floorFix = floor;
+                    sh2.viewFix = view;
+                    sh2.syncOutfits = sync;
+                    ApplyShape();
+                }
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button(new GUIContent("衣装を着せ直したら押す", "あとから着せた衣装の骨にも、今の体型を当て直します"))) ApplyShape();
+                using (new EditorGUI.DisabledScope(s == null))
+                    if (GUILayout.Button("全部元に戻す") &&
+                        EditorUtility.DisplayDialog("かんたん体型", "かんたん体型で変えたところを、全部変える前に戻しますか？", "戻す", "やめる"))
+                        ResetShape();
+            }
+            EditorGUILayout.HelpBox(
+                "・太さ・大きさは MA Scale Adjuster で変えます（その部分だけ。非破壊）\n" +
+                "・長さは関節の位置を、頭・手・足はその骨ごとの大きさを変えます。変える前の状態はアバターの「かんたん体型の記録」に残るので、「全部元に戻す」でいつでも戻せます",
+                MessageType.None);
+        }
+
+        void SetAndApply(Ctl c, float v)
+        {
+            var s = Shape(true);
+            Undo.RecordObject(s, "かんたん体型");
+            Set(s, c, v);
+            _showOriginal = false;
+            ApplyShape();
+        }
+
+        // ───────────── 自分のプリセット（全プロジェクト共通・JSON で人に渡せる） ─────────────
+        [Serializable]
+        class EasyPreset
+        {
+            public string name;
+            public List<KaihenBodyShape.Value> values = new List<KaihenBodyShape.Value>();
+        }
+
+        [Serializable]
+        class EasyPresetData
+        {
+            public List<EasyPreset> presets = new List<EasyPreset>();
+        }
+
+        static string EasyPresetFile => Path.Combine(Path.GetDirectoryName(PresetFile) ?? ".", "body_shape_presets.json");
+        EasyPresetData _easy;
+        string _easyName = "わたしの体型";
+
+        void DrawEasyPresets()
+        {
+            if (_easy == null)
+            {
+                try { _easy = File.Exists(EasyPresetFile) ? JsonUtility.FromJson<EasyPresetData>(File.ReadAllText(EasyPresetFile)) : new EasyPresetData(); }
+                catch { _easy = new EasyPresetData(); }
+            }
+            foreach (var p in _easy.presets.ToList())
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button(p.name, EditorStyles.miniButtonLeft))
+                    {
+                        var sh = Shape(true);
+                        Undo.RecordObject(sh, "体型プリセット");
+                        sh.values = p.values.Select(v => new KaihenBodyShape.Value { id = v.id, v = v.v }).ToList();
+                        ApplyShape();
+                    }
+                    if (GUILayout.Button(new GUIContent("書き出し", "JSON に書き出して、人に渡せます"), EditorStyles.miniButtonMid, GUILayout.Width(56)))
+                    {
+                        var path = EditorUtility.SaveFilePanel("体型プリセットを書き出す", "", p.name + ".json", "json");
+                        if (!string.IsNullOrEmpty(path)) File.WriteAllText(path, JsonUtility.ToJson(p, true));
+                    }
+                    if (GUILayout.Button("×", EditorStyles.miniButtonRight, GUILayout.Width(22)))
+                    {
+                        _easy.presets.Remove(p);
+                        SaveEasy();
+                    }
+                }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _easyName = EditorGUILayout.TextField(_easyName);
+                using (new EditorGUI.DisabledScope(Shape(false) == null))
+                    if (GUILayout.Button("今の体型を保存", EditorStyles.miniButtonLeft, GUILayout.Width(96)))
+                    {
+                        _easy.presets.RemoveAll(x => x.name == _easyName);
+                        _easy.presets.Add(new EasyPreset { name = _easyName, values = Shape(false).values.Select(v => new KaihenBodyShape.Value { id = v.id, v = v.v }).ToList() });
+                        SaveEasy();
+                    }
+                if (GUILayout.Button(new GUIContent("読み込み", "書き出した体型プリセット（JSON）を読み込みます"), EditorStyles.miniButtonRight, GUILayout.Width(60)))
+                {
+                    var path = EditorUtility.OpenFilePanel("体型プリセットを読み込む", "", "json");
+                    if (!string.IsNullOrEmpty(path))
+                    {
+                        try
+                        {
+                            var p = JsonUtility.FromJson<EasyPreset>(File.ReadAllText(path));
+                            if (p != null && p.values != null)
+                            {
+                                if (string.IsNullOrEmpty(p.name)) p.name = Path.GetFileNameWithoutExtension(path);
+                                _easy.presets.RemoveAll(x => x.name == p.name);
+                                _easy.presets.Add(p);
+                                SaveEasy();
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            EditorUtility.DisplayDialog("読み込めません", ex.Message, "OK");
+                        }
+                    }
+                }
+            }
+        }
+
+        void SaveEasy()
+        {
+            try { File.WriteAllText(EasyPresetFile, JsonUtility.ToJson(_easy, true)); }
+            catch (Exception ex) { Debug.LogWarning("[改変キット] 体型プリセットを保存できません: " + ex.Message); }
+        }
+
+        // ───────────── シーンのハンドル ─────────────
+        void HookScene()
+        {
+            if (_shapeHooked) return;
+            SceneView.duringSceneGui += OnSceneShape;
+            _shapeHooked = true;
+        }
+
+        void OnDestroy()
+        {
+            if (_shapeHooked) SceneView.duringSceneGui -= OnSceneShape;
+            _shapeHooked = false;
+        }
+
+        void OnSceneShape(SceneView sv)
+        {
+            if (this == null || _tab != 0 || !_sceneHandles || _avatar == null || _anim == null || !_anim.isHuman) return;
+            var s = Shape(false);
+            var style = new GUIStyle(EditorStyles.miniBoldLabel) { normal = { textColor = Color.white }, alignment = TextAnchor.MiddleCenter };
+            var bg = new GUIStyle(EditorStyles.helpBox);
+            foreach (var c in Ctls.Where(c => c.cat == Cats[_cat]))
+            {
+                var targets = TargetsOf(c);
+                if (targets.Count == 0) continue;
+                // 左右がある物は、アバターの左側（画面の右）に1つだけ出す
+                var t = targets[0];
+                var pos = t.position;
+                if (c.kind == Kind.Length)
+                {
+                    var next = NextJoint(t);
+                    if (next != null) pos = (t.position + next.position) * 0.5f;
+                }
+                float size = HandleUtility.GetHandleSize(pos) * 0.12f;
+                float v = Get(s, c);
+                Handles.color = c.kind == Kind.Length ? new Color(0.3f, 0.8f, 1f) : c.kind == Kind.BoneScale ? new Color(1f, 0.8f, 0.3f) : new Color(0.4f, 1f, 0.5f);
+                EditorGUI.BeginChangeCheck();
+                float nv;
+                if (c.cm)
+                {
+                    var dir = c.kind == Kind.Raise ? _avatar.transform.up : _avatar.transform.right * Mathf.Sign(Vector3.Dot(t.position - _avatar.transform.position, _avatar.transform.right));
+                    var p0 = pos - dir * v * 0.01f;
+                    var p1 = Handles.Slider(pos, dir, size, Handles.SphereHandleCap, 0.001f);
+                    nv = Vector3.Dot(p1 - p0, dir) * 100f;
+                }
+                else nv = Handles.ScaleValueHandle(v, pos, Quaternion.LookRotation(sv.camera.transform.forward, sv.camera.transform.up), size * 8f, Handles.SphereHandleCap, 0.01f);
+                if (EditorGUI.EndChangeCheck()) SetAndApply(c, Mathf.Clamp(nv, c.min, c.max));
+                string txt = c.label.Split('（')[0] + " " + (c.cm ? nv.ToString("+0.0;-0.0;0") + "cm" : Mathf.RoundToInt(v * 100) + "%");
+                Handles.Label(pos + sv.camera.transform.up * size * 2.2f, txt, bg);
+            }
+        }
+    }
+}
+#endif

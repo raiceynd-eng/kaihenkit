@@ -11,9 +11,9 @@ using UnityEngine;
 
 namespace KaihenKit.Body
 {
-    public class BodyWindow : EditorWindow
+    public partial class BodyWindow : EditorWindow
     {
-        static readonly string[] TabNames = { "🦴 体型（ボーンの大きさ）", "✋ 位置調整パッド" };
+        static readonly string[] TabNames = { "✨ かんたん体型", "🦴 ボーンごと（くわしく）", "✋ 位置調整パッド" };
 
         static readonly (string group, HumanBodyBones[] bones)[] Groups =
         {
@@ -137,7 +137,8 @@ namespace KaihenKit.Body
             }
             _tab = GUILayout.Toolbar(_tab, TabNames, GUILayout.Height(24));
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
-            if (_tab == 0) DrawScale();
+            if (_tab == 0) DrawEasy();
+            else if (_tab == 1) DrawScale();
             else DrawPad();
             EditorGUILayout.EndScrollView();
         }
