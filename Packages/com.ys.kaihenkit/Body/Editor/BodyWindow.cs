@@ -133,8 +133,22 @@ namespace KaihenKit.Body
         /// <summary>胸（breast=true）かお尻のボーン。左右のペアがあれば、いちばん浅いペアを選ぶ</summary>
         List<Transform> FindExtraBones(bool breast)
         {
+            // 胸は、体の骨（衣装の骨は除く）の中の「Breast_L」「Breast_R」をそのまま使う
+            if (breast)
+            {
+                var named = BodyBones().Where(t => t.name.Trim() == "Breast_L" || t.name.Trim() == "Breast_R").ToList();
+                if (named.Count == 0)
+                    named = BodyBones().Where(t => string.Equals(t.name.Trim(), "Breast_L", StringComparison.OrdinalIgnoreCase)
+                                                   || string.Equals(t.name.Trim(), "Breast_R", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (named.Count > 0)
+                {
+                    // 同じ名前が何個かあれば、いちばん浅い物
+                    return named.GroupBy(t => t.name.Trim().ToUpperInvariant())
+                        .Select(g => g.OrderBy(Depth).First()).ToList();
+                }
+            }
             var root = breast
-                ? (_anim.GetBoneTransform(HumanBodyBones.UpperChest) ?? _anim.GetBoneTransform(HumanBodyBones.Chest))
+                ? (_anim.GetBoneTransform(HumanBodyBones.Chest) ?? _anim.GetBoneTransform(HumanBodyBones.UpperChest) ?? _anim.GetBoneTransform(HumanBodyBones.Spine))
                 : _anim.GetBoneTransform(HumanBodyBones.Hips);
             if (root == null) return new List<Transform>();
             // 首・肩・腕（胸の場合）、背骨・脚（お尻の場合）の下は探さない
@@ -143,8 +157,9 @@ namespace KaihenKit.Body
                     : new[] { HumanBodyBones.Spine, HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg })
                 .Select(b => _anim.GetBoneTransform(b)).Where(t => t != null).ToList();
             var words = breast ? BreastWords : ButtWords;
+            var body = new HashSet<Transform>(BodyBones());
             var m = root.GetComponentsInChildren<Transform>(true)
-                .Where(t => t != root && !skip.Any(k => t.IsChildOf(k)))
+                .Where(t => t != root && body.Contains(t) && !skip.Any(k => t.IsChildOf(k)))
                 .Where(t => KitUtil.HasAny(t.name, words) && !KitUtil.HasAny(t.name, EndWords) && !KitUtil.HasAny(t.name, NotBodyWords))
                 .ToList();
             if (m.Count == 0) return m;
@@ -167,6 +182,17 @@ namespace KaihenKit.Body
             }
             // ペアが無ければ、いちばん上の物
             return m.Where(t => !m.Any(o => o != t && t.IsChildOf(o))).ToList();
+        }
+
+        /// <summary>アバター本体の骨（Hips の下。着せた衣装の Merge Armature の骨は含めない）</summary>
+        List<Transform> BodyBones()
+        {
+            var hips = _anim != null ? _anim.GetBoneTransform(HumanBodyBones.Hips) : null;
+            if (hips == null) return new List<Transform>();
+            var outfits = _avatar.GetComponentsInChildren<ModularAvatarMergeArmature>(true).Select(m => m.transform).ToList();
+            return hips.GetComponentsInChildren<Transform>(true)
+                .Where(t => !outfits.Any(o => t.IsChildOf(o)))
+                .ToList();
         }
 
         void OnSelectionChange()

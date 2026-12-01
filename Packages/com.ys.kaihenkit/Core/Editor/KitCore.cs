@@ -42,7 +42,7 @@ namespace KaihenKit.Core
             return list;
         }
 
-        /// <summary>選択中のものからアバターを推定（無ければシーンの最初のアバター）</summary>
+        /// <summary>選択中のものからアバターを推定（無ければ、表示中のアバターを優先）</summary>
         public static GameObject GuessAvatar()
         {
             if (Selection.activeGameObject != null)
@@ -50,7 +50,12 @@ namespace KaihenKit.Core
                 var a = FindAvatarRoot(Selection.activeGameObject);
                 if (IsAvatar(a)) return a;
             }
-            return SceneAvatars().FirstOrDefault();
+            // 今シーンに表示されている（オンになっている）アバターを優先。アクティブなシーンの物をその次に
+            var active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            return SceneAvatars()
+                .OrderByDescending(x => x.activeInHierarchy)
+                .ThenByDescending(x => x.scene == active)
+                .FirstOrDefault();
         }
 
         /// <summary>顔のメッシュ（Viseme に使っているもの → 直下の Body）</summary>

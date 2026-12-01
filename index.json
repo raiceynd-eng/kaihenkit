@@ -265,6 +265,26 @@
           },
           "url": "https://raw.githubusercontent.com/raiceynd-eng/kaihenkit/main/releases/com.ys.kaihenkit-1.6.1.zip",
           "zipSHA256": "1c046c0b3eec80ad8b81e54fd9dcb599b22916441bb710a816112ea4728784e5"
+        },
+        "1.6.2": {
+          "name": "com.ys.kaihenkit",
+          "displayName": "改変キット (KaihenKit)",
+          "version": "1.6.2",
+          "unity": "2022.3",
+          "description": "VRChatアバター改変用ツール集：アセットカタログ（BOOTH Library Manager連携）、パーツ組み合わせ、衣装セットアップ、表情アニメーター（ジェスチャー・メニュー・パターン）、マテリアルのテクスチャ差し替え・MatCap、体型・位置調整、表情ワークベンチ、メニュープレビュー（非破壊で隠す）、負荷チェック、バウンズ統一、Hierarchy表示切替。Tools > 改変キット > ホーム から使えます。",
+          "author": {
+            "name": "YS"
+          },
+          "license": "SEE LICENSE IN LICENSE.md",
+          "changelogUrl": "https://github.com/raiceynd-eng/kaihenkit/blob/main/Packages/com.ys.kaihenkit/CHANGELOG.md",
+          "licensesUrl": "https://github.com/raiceynd-eng/kaihenkit/blob/main/Packages/com.ys.kaihenkit/LICENSE.md",
+          "documentationUrl": "https://github.com/raiceynd-eng/kaihenkit/blob/main/Packages/com.ys.kaihenkit/README.md",
+          "vpmDependencies": {},
+          "legacyFolders": {
+            "Assets\\KaihenKit": "12a8d734a2093b916ee24424c1a98659"
+          },
+          "url": "https://raw.githubusercontent.com/raiceynd-eng/kaihenkit/main/releases/com.ys.kaihenkit-1.6.2.zip",
+          "zipSHA256": "c7c7850a9077ea6d048d70ccce5222408ac4019da3b440866d5d80e25b20d862"
         }
       }
     }
