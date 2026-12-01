@@ -21,6 +21,10 @@ namespace KaihenKit.FaceAnim
         public const string PatternParam = "KaihenFace/Pattern";
         public const string SelectParam = "KaihenFace/Select";
         public const string LeftFirstParam = "KaihenFace/LeftFirst";
+        // まばたき（表情のクリップがこの2つのパラメーターを動かし、まばたきのレイヤーが読む）
+        public const string BlinkBaseParam = "KaihenFace/BlinkBase";    // 表情が元から閉じている分（0〜1）
+        public const string BlinkRangeParam = "KaihenFace/BlinkRange";  // まばたきで閉じる分（上限 − 元から閉じている分）
+        public const string OneParam = "KaihenFace/One";                // いつも 1（ブレンドツリー用）
         public static readonly string[] GestureNames = { "なし", "Fist（グー）", "Open（パー）", "Point（指さし）", "Peace（チョキ）", "RockNRoll", "Gun（銃）", "ThumbsUp（いいね）" };
         public static readonly string[] GestureShort = { "なし", "Fist", "Open", "Point", "Peace", "Rock", "Gun", "Thumbs" };
 
@@ -145,6 +149,67 @@ namespace KaihenKit.FaceAnim
             return (eyes, mouth);
         }
 
+        // ───── まばたき ─────
+        /// <summary>まばたきのシェイプキーがあるメッシュ（Descriptor の Eyelids → 顔のメッシュ）</summary>
+        public static SkinnedMeshRenderer BlinkMesh(GameObject avatar)
+        {
+            var d = avatar != null ? avatar.GetComponent<VRCAvatarDescriptor>() : null;
+            if (d != null)
+            {
+                var el = d.customEyeLookSettings;
+                if (el.eyelidsSkinnedMesh != null && el.eyelidsSkinnedMesh.sharedMesh != null) return el.eyelidsSkinnedMesh;
+            }
+            return KitUtil.FindFaceMesh(avatar);
+        }
+
+        /// <summary>まばたきのシェイプキーの名前を探す（Descriptor の Eyelids の Blink → 名前）</summary>
+        public static string DetectBlinkShape(GameObject avatar)
+        {
+            var d = avatar != null ? avatar.GetComponent<VRCAvatarDescriptor>() : null;
+            if (d != null)
+            {
+                var el = d.customEyeLookSettings;
+                var mesh = el.eyelidsSkinnedMesh != null ? el.eyelidsSkinnedMesh.sharedMesh : null;
+                if (el.eyelidType == VRCAvatarDescriptor.EyelidType.Blendshapes && mesh != null && el.eyelidsBlendshapes != null && el.eyelidsBlendshapes.Length > 0)
+                {
+                    int i = el.eyelidsBlendshapes[0];
+                    if (i >= 0 && i < mesh.blendShapeCount) return mesh.GetBlendShapeName(i);
+                }
+            }
+            var smr = BlinkMesh(avatar);
+            if (smr == null || smr.sharedMesh == null) return null;
+            var names = Enumerable.Range(0, smr.sharedMesh.blendShapeCount).Select(smr.sharedMesh.GetBlendShapeName).ToList();
+            string[] sides = { "_l", "_r", ".l", ".r", "left", "right", "wink", "ウィンク", "左", "右", "half", "半" };
+            foreach (var key in new[] { "blink", "まばたき", "eye_close", "eyeclose", "目閉じ", "目_閉じ", "閉じ" })
+            {
+                var hit = names.FirstOrDefault(n => n.ToLowerInvariant().Contains(key) && !sides.Any(x => n.ToLowerInvariant().Contains(x)));
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        public static string BlinkShapeName(KaihenFaceSetup s, GameObject avatar)
+        {
+            return !string.IsNullOrEmpty(s.blinkShape) ? s.blinkShape : DetectBlinkShape(avatar);
+        }
+
+        /// <summary>この表情が目のシェイプキーを動かすか（まばたきの画面で、上限を合わせた方がいい表情を先に出すため）</summary>
+        public static bool MovesEyes(GameObject avatar, AnimationClip clip)
+        {
+            if (avatar == null || clip == null) return false;
+            var (eyeSet, _) = DescriptorShapes(avatar);
+            foreach (var b in AnimationUtility.GetCurveBindings(clip))
+            {
+                if (b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                string n = b.propertyName.Substring(11);
+                if (!eyeSet.Contains(n) && !IsEyeName(n)) continue;
+                float def = AnimationUtility.GetFloatValue(avatar, b, out var dv) ? dv : 0f;
+                var curve = AnimationUtility.GetEditorCurve(clip, b);
+                if (curve != null && curve.keys.Any(k => Mathf.Abs(k.value - def) > 1f)) return true;
+            }
+            return false;
+        }
+
         static AnimationClip ClipOf(Motion m)
         {
             if (m is AnimationClip c) return c;
@@ -193,6 +258,9 @@ namespace KaihenKit.FaceAnim
             public Dictionary<AnimationClip, AnimationClip> filled = new Dictionary<AnimationClip, AnimationClip>();
             public AnimationClip defaultClip;
             public AnimatorController ctrl;
+            public bool blink;                    // まばたきを自分で作る
+            public EditorCurveBinding blinkBinding;
+            public float blinkDefault;            // まばたきのシェイプキーの普段の値（0〜100）
         }
 
         public static string Build(KaihenFaceSetup setup, GameObject avatar)
@@ -228,6 +296,22 @@ namespace KaihenKit.FaceAnim
             foreach (var b in ctx.keys)
                 ctx.defaults[b] = AnimationUtility.GetFloatValue(avatar, b, out var v) ? v : 0f;
 
+            // まばたき：表情のレイヤーからはまばたきのキーを外し、まばたきのレイヤーだけが動かす
+            ctx.blink = false;
+            if (setup.blinkMode == 2)
+            {
+                var bm = BlinkMesh(avatar);
+                var bn = BlinkShapeName(setup, avatar);
+                if (bm != null && bm.sharedMesh != null && !string.IsNullOrEmpty(bn) && bm.sharedMesh.GetBlendShapeIndex(bn) >= 0)
+                {
+                    ctx.blink = true;
+                    ctx.blinkBinding = EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(bm.transform, avatar.transform), typeof(SkinnedMeshRenderer), "blendShape." + bn);
+                    ctx.blinkDefault = bm.GetBlendShapeWeight(bm.sharedMesh.GetBlendShapeIndex(bn));
+                    ctx.keys.Remove(ctx.blinkBinding);
+                }
+            }
+            setup.generatedBlink = ctx.blink;
+
             ctx.defaultClip = MakeClip(ctx, "_Default", null);
 
             // コントローラー（同じ場所に作り直す）
@@ -243,14 +327,24 @@ namespace KaihenKit.FaceAnim
             c0.AddParameter(PatternParam, AnimatorControllerParameterType.Int);
             c0.AddParameter(SelectParam, AnimatorControllerParameterType.Int);
             c0.AddParameter(new AnimatorControllerParameter { name = LeftFirstParam, type = AnimatorControllerParameterType.Bool, defaultBool = setup.handPriority == 1 });
+            if (ctx.blink)
+            {
+                c0.AddParameter(new AnimatorControllerParameter { name = OneParam, type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
+                c0.AddParameter(new AnimatorControllerParameter { name = BlinkBaseParam, type = AnimatorControllerParameterType.Float, defaultFloat = ctx.blinkDefault / 100f });
+                c0.AddParameter(new AnimatorControllerParameter { name = BlinkRangeParam, type = AnimatorControllerParameterType.Float, defaultFloat = 1f - ctx.blinkDefault / 100f });
+            }
 
             BuildLayer(ctx);
+            if (ctx.blink) BuildBlinkLayer(ctx);
             EditorUtility.SetDirty(c0);
             AssetDatabase.SaveAssets();
 
             setup.generated = c0;
             BuildMa(ctx);
-            return $"表情 {clips.Count} 個で作りました（Write Defaults {(ctx.wd ? "ON" : "OFF")}、遷移 {setup.transition:0.##} 秒）。保存先: {ctx.folder}";
+            string blinkMsg = setup.blinkMode == 2
+                ? (ctx.blink ? "、まばたきは表情ごとの上限つき" : "。まばたきのシェイプキーが見つからないので、まばたきは VRChat のままです")
+                : "";
+            return $"表情 {clips.Count} 個で作りました（Write Defaults {(ctx.wd ? "ON" : "OFF")}、遷移 {setup.transition:0.##} 秒{blinkMsg}）。保存先: {ctx.folder}";
         }
 
         public static IEnumerable<AnimationClip> AllClips(KaihenFaceSetup s)
@@ -274,7 +368,7 @@ namespace KaihenKit.FaceAnim
         static AnimationClip Filled(Ctx ctx, AnimationClip src)
         {
             if (src == null) return ctx.defaultClip;
-            if (ctx.wd) return src;
+            if (ctx.wd && !ctx.blink) return src;
             if (ctx.filled.TryGetValue(src, out var f)) return f;
             // 同じ名前の別アニメーションと混ざらないよう、元ファイルの ID を少し付ける
             var guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(src));
@@ -291,6 +385,7 @@ namespace KaihenKit.FaceAnim
             {
                 foreach (var b in AnimationUtility.GetCurveBindings(src))
                 {
+                    if (ctx.blink && b == ctx.blinkBinding) continue; // まばたきのキーは、まばたきのレイヤーへ
                     AnimationUtility.SetEditorCurve(clip, b, AnimationUtility.GetEditorCurve(src, b));
                     have.Add(b);
                 }
@@ -303,6 +398,28 @@ namespace KaihenKit.FaceAnim
                 float v = ctx.defaults[b];
                 AnimationUtility.SetEditorCurve(clip, b, new AnimationCurve(new Keyframe(0, v), new Keyframe(1f / 60f, v)));
             }
+            if (ctx.blink)
+            {
+                // この表情で元から閉じている分と、まばたきで閉じてよい分
+                float baseV = ctx.blinkDefault;
+                if (src != null)
+                {
+                    var bc = AnimationUtility.GetEditorCurve(src, ctx.blinkBinding);
+                    if (bc != null) baseV = bc.Evaluate(0f);
+                }
+                float b01 = Mathf.Clamp01(baseV / 100f);
+                float cap = src != null ? ctx.setup.BlinkMax(src) : 1f;
+                float range = Mathf.Max(0f, cap - b01);
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkBaseParam), Flat(b01));
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkRangeParam), Flat(range));
+            }
+            return SaveClip(ctx, clip, name);
+        }
+
+        static AnimationCurve Flat(float v, float len = 1f / 60f) => new AnimationCurve(new Keyframe(0, v), new Keyframe(len, v));
+
+        static AnimationClip SaveClip(Ctx ctx, AnimationClip clip, string name)
+        {
             string p = ctx.folder + "/Clips/" + KitUtil.SafeFileName(name) + ".anim";
             var exist = AssetDatabase.LoadAssetAtPath<AnimationClip>(p);
             if (exist != null)
@@ -342,7 +459,8 @@ namespace KaihenKit.FaceAnim
                 col++;
                 st.motion = motion();
                 st.writeDefaultValues = ctx.wd;
-                if (s.stopBlink || s.stopMouth)
+                bool stopEyes = s.blinkMode == 1;
+                if (stopEyes || s.stopMouth)
                 {
                     // 目を動かす表情だけまばたきを止め、口を動かす表情だけ口パクを止める（待機に戻ったら両方とも元どおり）
                     var (eyes, mouth) = isIdle ? (false, false) : MovesFace(ctx, st.motion);
@@ -350,7 +468,7 @@ namespace KaihenKit.FaceAnim
                     const VRC_AnimatorTrackingControl.TrackingType Track = VRC_AnimatorTrackingControl.TrackingType.Tracking;
                     const VRC_AnimatorTrackingControl.TrackingType Anim = VRC_AnimatorTrackingControl.TrackingType.Animation;
                     const VRC_AnimatorTrackingControl.TrackingType Keep = VRC_AnimatorTrackingControl.TrackingType.NoChange;
-                    tc.trackingEyes = !s.stopBlink ? Keep : eyes ? Anim : Track;
+                    tc.trackingEyes = !stopEyes ? Keep : eyes ? Anim : Track;
                     tc.trackingMouth = !s.stopMouth ? Keep : mouth ? Anim : Track;
                 }
                 states[key] = st;
@@ -496,6 +614,70 @@ namespace KaihenKit.FaceAnim
                             new Cond(S, AnimatorConditionMode.Equals, sv),
                         }));
                     }
+            }
+        }
+
+        // ───── まばたきのレイヤー ─────
+        // 閉じ具合 = 100 × BlinkBase（表情で元から閉じている分）＋ まばたき × BlinkRange（上限まで）
+        // BlinkBase / BlinkRange は表情のクリップが動かすので、表情が切り替わるとなめらかに追いつく。同期パラメーターは使わない
+        static void BuildBlinkLayer(Ctx ctx)
+        {
+            var b = ctx.blinkBinding;
+            AnimationClip Make(string name, AnimationCurve curve)
+            {
+                var c = new AnimationClip { name = name };
+                AnimationUtility.SetEditorCurve(c, b, curve);
+                return SaveClip(ctx, c, name);
+            }
+            var zeroLong = Make("_Blink_Open1s", Flat(0f, 1f));       // 待つ間（1秒の長さ）
+            var zeroShort = Make("_Blink_Open", Flat(0f));
+            var closed = Make("_Blink_Closed", Flat(100f));
+            var blinkCurve = new AnimationCurve(
+                new Keyframe(0f, 0f), new Keyframe(0.06f, 100f), new Keyframe(0.1f, 100f), new Keyframe(0.2f, 0f));
+            var blinkAnim = Make("_Blink_Anim", blinkCurve);
+
+            BlendTree Direct(string name, params (Motion m, string p)[] children)
+            {
+                var bt = new BlendTree { name = name, blendType = BlendTreeType.Direct, hideFlags = HideFlags.HideInHierarchy };
+                AssetDatabase.AddObjectToAsset(bt, ctx.ctrl);
+                bt.children = children.Select(x => new ChildMotion { motion = x.m, directBlendParameter = x.p, timeScale = 1f }).ToArray();
+                return bt;
+            }
+            var openTree = Direct("Blink Open", (zeroLong, OneParam), (closed, BlinkBaseParam));
+            var blinkTree = Direct("Blink", (zeroShort, OneParam), (closed, BlinkBaseParam), (blinkAnim, BlinkRangeParam));
+
+            var sm = new AnimatorStateMachine { name = "Kaihen Blink", hideFlags = HideFlags.HideInHierarchy };
+            AssetDatabase.AddObjectToAsset(sm, ctx.ctrl);
+            ctx.ctrl.AddLayer(new AnimatorControllerLayer { name = "Kaihen Blink", stateMachine = sm, defaultWeight = 1f });
+
+            // 待つ時間を少しずつ変えて、規則的に見えないように（秒）
+            float[] waits = { 3.2f, 4.6f, 2.5f, 3.9f, 5.2f, 2.9f };
+            var opens = new List<AnimatorState>();
+            var blinks = new List<AnimatorState>();
+            for (int i = 0; i < waits.Length; i++)
+            {
+                var o = sm.AddState("Open " + (i + 1), new Vector3(300, 60 * i, 0));
+                o.motion = openTree;
+                o.writeDefaultValues = ctx.wd;
+                var k = sm.AddState("Blink " + (i + 1), new Vector3(550, 60 * i, 0));
+                k.motion = blinkTree;
+                k.writeDefaultValues = ctx.wd;
+                opens.Add(o);
+                blinks.Add(k);
+            }
+            sm.defaultState = opens[0];
+            for (int i = 0; i < waits.Length; i++)
+            {
+                var t1 = opens[i].AddTransition(blinks[i]);
+                t1.hasExitTime = true;
+                t1.exitTime = waits[i];   // Open の長さは 1 秒なので、そのまま秒
+                t1.hasFixedDuration = true;
+                t1.duration = 0f;
+                var t2 = blinks[i].AddTransition(opens[(i + 1) % waits.Length]);
+                t2.hasExitTime = true;
+                t2.exitTime = 1f;
+                t2.hasFixedDuration = true;
+                t2.duration = 0f;
             }
         }
 

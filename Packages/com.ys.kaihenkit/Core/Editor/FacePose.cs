@@ -15,6 +15,7 @@ namespace KaihenKit.Core
         static AnimationModeDriver s_driver;
         static GameObject s_avatar;
         static AnimationClip s_clip;
+        static List<(SkinnedMeshRenderer smr, string shape, float value)> s_extra;
 
         static AnimationModeDriver Driver
         {
@@ -40,16 +41,19 @@ namespace KaihenKit.Core
         /// clip のシェイプキーをアバターに当てる（前に当てていた物は戻してから）。
         /// ほかのツールがプレビュー中なら何もせず false。
         /// </summary>
-        public static bool Apply(GameObject avatar, AnimationClip clip)
+        public static bool Apply(GameObject avatar, AnimationClip clip) => Apply(avatar, clip, null);
+
+        /// <summary>clip に加えて、extra のシェイプキーも当てる（まばたきの閉じ具合の確認など）。extra が clip と同じキーなら extra が勝つ</summary>
+        public static bool Apply(GameObject avatar, AnimationClip clip, IList<(SkinnedMeshRenderer smr, string shape, float value)> extra)
         {
             if (Busy) return false;
             Stop();
-            if (avatar == null || clip == null) return true;
+            if (avatar == null || (clip == null && (extra == null || extra.Count == 0))) return true;
             AnimationMode.StartAnimationMode(Driver);
             AnimationMode.BeginSampling();
             try
             {
-                foreach (var (smr, idx, value, binding) in Targets(avatar, clip))
+                foreach (var (smr, idx, value, binding) in Targets(avatar, clip, extra))
                 {
                     var mod = new PropertyModification
                     {
@@ -67,6 +71,7 @@ namespace KaihenKit.Core
             }
             s_avatar = avatar;
             s_clip = clip;
+            s_extra = extra != null ? new List<(SkinnedMeshRenderer, string, float)>(extra) : null;
             SceneView.RepaintAll();
             return true;
         }
@@ -77,6 +82,7 @@ namespace KaihenKit.Core
             if (s_driver != null && AnimationMode.InAnimationMode(s_driver)) AnimationMode.StopAnimationMode(s_driver);
             s_avatar = null;
             s_clip = null;
+            s_extra = null;
             SceneView.RepaintAll();
         }
 
@@ -84,20 +90,24 @@ namespace KaihenKit.Core
         /// 一時的に clip の顔にして f を実行し、終わったら元に戻す（サムネ撮影用）。
         /// 見ている表情があれば、それに戻す。ほかのツールがプレビュー中なら、直接当てて直接戻す。
         /// </summary>
-        public static T With<T>(GameObject avatar, AnimationClip clip, Func<T> f)
+        public static T With<T>(GameObject avatar, AnimationClip clip, Func<T> f) => With(avatar, clip, null, f);
+
+        public static T With<T>(GameObject avatar, AnimationClip clip, IList<(SkinnedMeshRenderer smr, string shape, float value)> extra, Func<T> f)
         {
             if (!Busy)
             {
+                bool had = AnimationMode.InAnimationMode(Driver);
                 var prevAvatar = s_avatar;
-                var prevClip = Current;
-                Apply(avatar, clip);
+                var prevClip = s_clip;
+                var prevExtra = s_extra;
+                Apply(avatar, clip, extra);
                 try
                 {
                     return f();
                 }
                 finally
                 {
-                    if (prevClip != null && prevAvatar != null) Apply(prevAvatar, prevClip);
+                    if (had && prevAvatar != null) Apply(prevAvatar, prevClip, prevExtra);
                     else Stop();
                 }
             }
@@ -106,7 +116,7 @@ namespace KaihenKit.Core
             var saved = new List<(SkinnedMeshRenderer smr, int idx, float v)>();
             try
             {
-                foreach (var (smr, idx, value, _) in Targets(avatar, clip))
+                foreach (var (smr, idx, value, _) in Targets(avatar, clip, extra))
                 {
                     saved.Add((smr, idx, smr.GetBlendShapeWeight(idx)));
                     smr.SetBlendShapeWeight(idx, value);
@@ -119,7 +129,36 @@ namespace KaihenKit.Core
             }
         }
 
-        static IEnumerable<(SkinnedMeshRenderer smr, int idx, float value, EditorCurveBinding binding)> Targets(GameObject avatar, AnimationClip clip)
+        static IEnumerable<(SkinnedMeshRenderer smr, int idx, float value, EditorCurveBinding binding)> Targets(GameObject avatar, AnimationClip clip,
+            IList<(SkinnedMeshRenderer smr, string shape, float value)> extra)
+        {
+            if (avatar == null) yield break;
+            var over = new Dictionary<(SkinnedMeshRenderer, int), float>();
+            if (extra != null)
+                foreach (var (smr, shape, value) in extra)
+                {
+                    if (smr == null || smr.sharedMesh == null || string.IsNullOrEmpty(shape)) continue;
+                    int i = smr.sharedMesh.GetBlendShapeIndex(shape);
+                    if (i >= 0) over[(smr, i)] = value;
+                }
+            var done = new HashSet<(SkinnedMeshRenderer, int)>();
+            foreach (var t in ClipTargets(avatar, clip))
+            {
+                var k = (t.smr, t.idx);
+                if (!done.Add(k)) continue;
+                yield return over.TryGetValue(k, out var v) ? (t.smr, t.idx, v, t.binding) : t;
+            }
+            foreach (var kv in over)
+            {
+                if (done.Contains(kv.Key)) continue;
+                var (smr, idx) = kv.Key;
+                string path = AnimationUtility.CalculateTransformPath(smr.transform, avatar.transform);
+                var b = EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), "blendShape." + smr.sharedMesh.GetBlendShapeName(idx));
+                yield return (smr, idx, kv.Value, b);
+            }
+        }
+
+        static IEnumerable<(SkinnedMeshRenderer smr, int idx, float value, EditorCurveBinding binding)> ClipTargets(GameObject avatar, AnimationClip clip)
         {
             if (avatar == null || clip == null) yield break;
             foreach (var b in AnimationUtility.GetCurveBindings(clip))

@@ -1,0 +1,298 @@
+// 表情アニメーター：まばたきのタブ
+// 表情ごとに「まばたきでどこまで閉じるか」の上限を決める。目を細める表情でまばたきが足されて目が潰れるのを防ぐ
+#if UNITY_EDITOR
+using System.Collections.Generic;
+using System.Linq;
+using KaihenKit.Core;
+using UnityEditor;
+using UnityEngine;
+
+namespace KaihenKit.FaceAnim
+{
+    public partial class FaceAnimWindow
+    {
+        static readonly GUIContent[] BlinkModes =
+        {
+            new GUIContent("VRChat のまま", "まばたきは VRChat 標準のまま。表情によっては目が潰れることがあります"),
+            new GUIContent("目が動く表情で止める", "目のシェイプキーを動かす表情のあいだは、まばたきと目線を止めます"),
+            new GUIContent("表情ごとに上限（おすすめ）", "表情ごとに、まばたきで閉じる量の上限を決めます。目線はそのまま動きます"),
+        };
+
+        const int ThumbSize = 72;
+        bool _previewBlink;
+        bool _showOtherFaces;
+        readonly Dictionary<AnimationClip, (Texture2D tex, int cap)> _blinkThumbs = new Dictionary<AnimationClip, (Texture2D, int)>();
+        readonly List<AnimationClip> _blinkQueue = new List<AnimationClip>();
+        static readonly Color ThumbBg = new Color(0.16f, 0.16f, 0.19f, 1f);
+
+        void ClearBlinkThumbs()
+        {
+            foreach (var t in _blinkThumbs.Values)
+                if (t.tex != null) DestroyImmediate(t.tex);
+            _blinkThumbs.Clear();
+            _blinkQueue.Clear();
+        }
+
+        // ───── 画面 ─────
+        void DrawBlink()
+        {
+            var s = _setup;
+            GUILayout.Space(4);
+            EditorGUI.BeginChangeCheck();
+            int mode = GUILayout.Toolbar(s.blinkMode, BlinkModes, GUILayout.Height(30));
+            if (EditorGUI.EndChangeCheck())
+            {
+                Undo.RecordObject(s, "まばたき");
+                s.blinkMode = mode;
+                EditorUtility.SetDirty(s);
+            }
+
+            if (s.blinkMode == 0)
+            {
+                EditorGUILayout.HelpBox("まばたきは VRChat 標準のままです。\n目を細める表情などでまばたきが足されて、目が潰れることがあります。", MessageType.None);
+                return;
+            }
+            if (s.blinkMode == 1)
+            {
+                EditorGUILayout.HelpBox("目のシェイプキーを動かす表情のあいだだけ、まばたきと目線を止めます。\n" +
+                                        "潰れはしませんが、その表情のあいだは一切まばたきしません。「表情ごとに上限を決める」の方が自然です。", MessageType.None);
+                return;
+            }
+
+            // ── まばたきのシェイプキー ──
+            var mesh = FaceAnimBuilder.BlinkMesh(_avatar);
+            string shape = FaceAnimBuilder.BlinkShapeName(s, _avatar);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                GUILayout.Label("① まばたきのシェイプキー", EditorStyles.boldLabel);
+                if (mesh == null || mesh.sharedMesh == null)
+                {
+                    EditorGUILayout.HelpBox("顔のメッシュが見つかりません。", MessageType.Warning);
+                    return;
+                }
+                var names = Enumerable.Range(0, mesh.sharedMesh.blendShapeCount).Select(mesh.sharedMesh.GetBlendShapeName).ToList();
+                string auto = FaceAnimBuilder.DetectBlinkShape(_avatar);
+                var options = new List<string> { "自動" + (auto != null ? "（" + auto + "）" : "（見つかりません）") };
+                options.AddRange(names);
+                int cur = string.IsNullOrEmpty(s.blinkShape) ? 0 : Mathf.Max(0, names.IndexOf(s.blinkShape) + 1);
+                EditorGUI.BeginChangeCheck();
+                int sel = EditorGUILayout.Popup(mesh.name, cur, options.ToArray());
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(s, "まばたき");
+                    s.blinkShape = sel == 0 ? "" : names[sel - 1];
+                    EditorUtility.SetDirty(s);
+                    ClearBlinkThumbs();
+                    RefreshBlinkPreview();
+                }
+                if (string.IsNullOrEmpty(shape) || mesh.sharedMesh.GetBlendShapeIndex(shape) < 0)
+                {
+                    EditorGUILayout.HelpBox("まばたきのシェイプキーを選んでください（両目を閉じるキー）。", MessageType.Warning);
+                    return;
+                }
+                GUILayout.Label("アップロードのときだけ VRChat 標準のまばたきを切って、こちらのまばたきを使います（アバター本体は変えません）。目線はそのまま動きます。",
+                    EditorStyles.wordWrappedMiniLabel);
+            }
+
+            // ── 表情ごとの上限 ──
+            var uses = ClipUses(s);
+            var clips = uses.Keys.ToList();
+            if (clips.Count == 0)
+            {
+                EditorGUILayout.HelpBox("まだ表情が入っていません。「✋ ジェスチャー」や「📋 メニューで選ぶ表情」で入れてください。", MessageType.Info);
+                return;
+            }
+            var eyeFaces = clips.Where(c => FaceAnimBuilder.MovesEyes(_avatar, c)).ToList();
+            var others = clips.Except(eyeFaces).ToList();
+
+            GUILayout.Space(4);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label("② 表情ごとに、まばたきで閉じる上限を決める", EditorStyles.boldLabel);
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button(new GUIContent("全部 100% に戻す", "どの表情も、いつもどおり最後まで閉じるようにします"), EditorStyles.miniButton, GUILayout.Width(100)) &&
+                    EditorUtility.DisplayDialog("まばたき", "どの表情も上限を 100% に戻しますか？", "戻す", "やめる"))
+                {
+                    Undo.RecordObject(s, "まばたき");
+                    s.blinkLimits.Clear();
+                    EditorUtility.SetDirty(s);
+                    RefreshBlinkPreview();
+                }
+            }
+            EditorGUILayout.HelpBox("左の顔は「その表情でまばたきしたとき」の顔です。目が潰れていたら、スライダーを下げて、ちょうど閉じた所に合わせてください。\n" +
+                                    "😑 を押すと、シーンの顔でも確認できます。", MessageType.None);
+
+            GUILayout.Label($"目が動く表情（{eyeFaces.Count}）　… ここを合わせるのがおすすめ", EditorStyles.miniBoldLabel);
+            if (eyeFaces.Count == 0) GUILayout.Label("　目のシェイプキーを動かす表情はありません", EditorStyles.miniLabel);
+            foreach (var c in eyeFaces) BlinkRow(s, c, uses[c], mesh, shape);
+
+            GUILayout.Space(4);
+            _showOtherFaces = EditorGUILayout.Foldout(_showOtherFaces, $"そのほかの表情（{others.Count}）　… ふつうはそのままで大丈夫", true);
+            if (_showOtherFaces)
+                foreach (var c in others) BlinkRow(s, c, uses[c], mesh, shape);
+
+            PumpBlinkThumbs(mesh, shape);
+        }
+
+        void BlinkRow(KaihenFaceSetup s, AnimationClip clip, List<string> where, SkinnedMeshRenderer mesh, string shape)
+        {
+            float cap = s.BlinkMax(clip);
+            float base01 = BaseClosed(clip, mesh, shape);
+            int capPct = Mathf.RoundToInt(cap * 100);
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox, GUILayout.Height(ThumbSize + 6)))
+            {
+                // 顔（その表情でまばたきしたとき）
+                var rect = GUILayoutUtility.GetRect(ThumbSize, ThumbSize, GUILayout.Width(ThumbSize), GUILayout.Height(ThumbSize));
+                if (_blinkThumbs.TryGetValue(clip, out var th) && th.tex != null)
+                {
+                    GUI.DrawTexture(rect, th.tex, ScaleMode.ScaleToFit);
+                    if (th.cap != capPct && GUIUtility.hotControl == 0 && !_blinkQueue.Contains(clip)) _blinkQueue.Add(clip);
+                }
+                else
+                {
+                    EditorGUI.DrawRect(rect, ThumbBg);
+                    GUI.Label(rect, "…", new GUIStyle(EditorStyles.centeredGreyMiniLabel) { alignment = TextAnchor.MiddleCenter });
+                    if (!_blinkQueue.Contains(clip)) _blinkQueue.Add(clip);
+                }
+
+                using (new EditorGUILayout.VerticalScope())
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        GUILayout.Label(clip.name, EditorStyles.boldLabel);
+                        GUILayout.FlexibleSpace();
+                        bool on = _previewing == clip && _previewBlink;
+                        var bg = GUI.backgroundColor;
+                        if (on) GUI.backgroundColor = new Color(0.55f, 0.85f, 1f);
+                        if (GUILayout.Button(new GUIContent(on ? "😑 見ている" : "😑", on ? "見るのをやめる" : "この表情でまばたきしたときの顔を、シーンで見る"), EditorStyles.miniButton, GUILayout.Width(on ? 72 : 28)))
+                        {
+                            if (on) StopPreview();
+                            else PreviewBlink(clip);
+                        }
+                        GUI.backgroundColor = bg;
+                    }
+                    GUILayout.Label(string.Join("　", where), EditorStyles.miniLabel);
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        GUILayout.Label("閉じる上限", GUILayout.Width(60));
+                        EditorGUI.BeginChangeCheck();
+                        int nv = EditorGUILayout.IntSlider(capPct, 0, 100);
+                        GUILayout.Label("%", GUILayout.Width(14));
+                        if (EditorGUI.EndChangeCheck()) SetCap(s, clip, nv / 100f);
+                        using (new EditorGUI.DisabledScope(capPct == 100))
+                            if (GUILayout.Button(new GUIContent("↺", "100% に戻す"), EditorStyles.miniButton, GUILayout.Width(22))) SetCap(s, clip, 1f);
+                    }
+                    if (base01 > 0.01f)
+                        GUILayout.Label(capPct <= Mathf.RoundToInt(base01 * 100)
+                                ? $"この表情は元から {Mathf.RoundToInt(base01 * 100)}% 閉じているので、まばたきしません"
+                                : $"元から {Mathf.RoundToInt(base01 * 100)}% 閉じています（そこから {capPct}% まで閉じます）",
+                            EditorStyles.miniLabel);
+                }
+            }
+        }
+
+        void SetCap(KaihenFaceSetup s, AnimationClip clip, float v)
+        {
+            Undo.RecordObject(s, "まばたきの上限");
+            var e = s.blinkLimits.FirstOrDefault(x => x != null && x.clip == clip);
+            if (Mathf.Abs(v - 1f) < 1e-4f)
+            {
+                if (e != null) s.blinkLimits.Remove(e);
+            }
+            else
+            {
+                if (e == null) s.blinkLimits.Add(e = new KaihenFaceSetup.BlinkLimit { clip = clip });
+                e.max = v;
+            }
+            EditorUtility.SetDirty(s);
+            if (_previewing == clip && _previewBlink) RefreshBlinkPreview();
+        }
+
+        /// <summary>その表情で元から閉じている分（0〜1）</summary>
+        float BaseClosed(AnimationClip clip, SkinnedMeshRenderer mesh, string shape)
+        {
+            string path = AnimationUtility.CalculateTransformPath(mesh.transform, _avatar.transform);
+            var b = EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), "blendShape." + shape);
+            var curve = AnimationUtility.GetEditorCurve(clip, b);
+            if (curve != null) return Mathf.Clamp01(curve.Evaluate(0f) / 100f);
+            int i = mesh.sharedMesh.GetBlendShapeIndex(shape);
+            return i >= 0 ? Mathf.Clamp01(mesh.GetBlendShapeWeight(i) / 100f) : 0f;
+        }
+
+        List<(SkinnedMeshRenderer, string, float)> ClosedExtra(AnimationClip clip, SkinnedMeshRenderer mesh, string shape)
+        {
+            float v = Mathf.Max(BaseClosed(clip, mesh, shape), _setup.BlinkMax(clip)) * 100f;
+            return new List<(SkinnedMeshRenderer, string, float)> { (mesh, shape, v) };
+        }
+
+        void PreviewBlink(AnimationClip clip)
+        {
+            var mesh = FaceAnimBuilder.BlinkMesh(_avatar);
+            var shape = FaceAnimBuilder.BlinkShapeName(_setup, _avatar);
+            if (mesh == null || string.IsNullOrEmpty(shape)) return;
+            if (!FacePose.Apply(_avatar, clip, ClosedExtra(clip, mesh, shape)))
+            {
+                ShowNotification(new GUIContent("Animation ウィンドウのプレビュー中は使えません"));
+                return;
+            }
+            _previewing = clip;
+            _previewBlink = true;
+        }
+
+        void RefreshBlinkPreview()
+        {
+            if (_previewing != null && _previewBlink) PreviewBlink(_previewing);
+        }
+
+        void PumpBlinkThumbs(SkinnedMeshRenderer mesh, string shape)
+        {
+            if (_blinkQueue.Count == 0 || GUIUtility.hotControl != 0) return;
+            if (Event.current.type != EventType.Repaint)
+            {
+                Repaint();
+                return;
+            }
+            // 1回の描画で2枚ずつ（シーンの顔は撮り終わったら元に戻る）
+            for (int i = 0; i < 2 && _blinkQueue.Count > 0; i++)
+            {
+                var clip = _blinkQueue[0];
+                _blinkQueue.RemoveAt(0);
+                if (clip == null) continue;
+                int cap = Mathf.RoundToInt(_setup.BlinkMax(clip) * 100);
+                var tex = FacePose.With(_avatar, clip, ClosedExtra(clip, mesh, shape), () => IconCapture.CaptureFace(_avatar, ThumbSize * 2, ThumbBg));
+                if (_blinkThumbs.TryGetValue(clip, out var old) && old.tex != null) DestroyImmediate(old.tex);
+                _blinkThumbs[clip] = (tex, cap);
+            }
+            Repaint();
+        }
+
+        /// <summary>表情ごとに、どこで使っているか（「通常 Fist（右）」「メニュー: 照れ」など）</summary>
+        static Dictionary<AnimationClip, List<string>> ClipUses(KaihenFaceSetup s)
+        {
+            var d = new Dictionary<AnimationClip, List<string>>();
+            void Add(AnimationClip c, string label)
+            {
+                if (c == null) return;
+                if (!d.TryGetValue(c, out var l)) d[c] = l = new List<string>();
+                if (!l.Contains(label)) l.Add(label);
+            }
+            bool multi = s.patterns.Count > 1;
+            foreach (var p in s.patterns)
+            {
+                string pre = multi ? p.name + " " : "";
+                Add(p.idle, pre + "いつもの顔");
+                for (int g = 1; g <= 7; g++)
+                {
+                    Add(p.right[g], pre + FaceAnimBuilder.GestureShort[g] + (s.separateHands ? "（右）" : ""));
+                    if (s.separateHands) Add(p.left[g], pre + FaceAnimBuilder.GestureShort[g] + "（左）");
+                }
+                foreach (var c in p.combos)
+                    if (c.left >= 1 && c.left <= 7 && c.right >= 1 && c.right <= 7)
+                        Add(c.clip, pre + "両手 " + FaceAnimBuilder.GestureShort[c.left] + "+" + FaceAnimBuilder.GestureShort[c.right]);
+            }
+            foreach (var m in s.menuFaces) Add(m.clip, "メニュー: " + m.name);
+            return d;
+        }
+    }
+}
+#endif

@@ -9,10 +9,10 @@ using UnityEngine;
 
 namespace KaihenKit.FaceAnim
 {
-    public class FaceAnimWindow : EditorWindow
+    public partial class FaceAnimWindow : EditorWindow
     {
         const string RootName = "表情アニメーター";
-        static readonly string[] Tabs = { "✋ ジェスチャー", "📋 メニューで選ぶ表情", "⚙ 設定" };
+        static readonly string[] Tabs = { "✋ ジェスチャー", "📋 メニューで選ぶ表情", "😑 まばたき", "⚙ 設定" };
 
         GameObject _avatar;
         KaihenFaceSetup _setup;
@@ -31,11 +31,16 @@ namespace KaihenKit.FaceAnim
             if (w._avatar == null) w.SetAvatar(KitUtil.GuessAvatar());
         }
 
-        void OnDisable() => StopPreview();
+        void OnDisable()
+        {
+            StopPreview();
+            ClearBlinkThumbs();
+        }
 
         void SetAvatar(GameObject a)
         {
             StopPreview();
+            ClearBlinkThumbs();
             _avatar = a != null ? KitUtil.FindAvatarRoot(a) ?? a : null;
             _setup = null;
             if (_avatar == null) return;
@@ -74,6 +79,7 @@ namespace KaihenKit.FaceAnim
         {
             if (_previewing != null) FacePose.Stop();
             _previewing = null;
+            _previewBlink = false;
         }
 
         bool ClipField(string label, ref AnimationClip clip, float labelW = 120f)
@@ -149,7 +155,8 @@ namespace KaihenKit.FaceAnim
             {
                 case 0: DrawGesture(); break;
                 case 1: DrawMenuFaces(); break;
-                case 2: DrawSettings(); break;
+                case 2: DrawBlink(); break;
+                case 3: DrawSettings(); break;
             }
             EditorGUILayout.EndScrollView();
 
@@ -408,7 +415,7 @@ namespace KaihenKit.FaceAnim
             EditorGUI.BeginChangeCheck();
             float tr = EditorGUILayout.Slider(new GUIContent("表情の切り替わり（秒）", "0 だとパッと切り替わります。0.1〜0.2 くらいがなめらかです"), s.transition, 0f, 1f);
             bool fw = EditorGUILayout.Toggle(new GUIContent("Fist は握り具合で強さを変える", "コントローラーのトリガーを握るほど、表情が強くなります"), s.fistWeight);
-            bool sb = EditorGUILayout.Toggle(new GUIContent("目を動かす表情ではまばたきを止める", "目を閉じる・細めるなど、目のシェイプキーを動かす表情のときだけ、まばたきと目の動きを止めます"), s.stopBlink);
+            EditorGUILayout.LabelField("まばたき", "「😑 まばたき」タブで設定します", EditorStyles.miniLabel);
             bool sm = EditorGUILayout.Toggle(new GUIContent("口を動かす表情では口パクを止める", "口の形を変える表情のときだけ、しゃべったときの口パクを止めて、口の形が崩れないようにします"), s.stopMouth);
             int wd = EditorGUILayout.Popup(new GUIContent("Write Defaults", "自動にすると、アバターの FX に合わせます"), s.writeDefaults,
                 new[] { "自動（今は " + (FaceAnimBuilder.DetectWriteDefaults(_avatar) ? "ON" : "OFF") + "）", "ON", "OFF" });
@@ -420,7 +427,6 @@ namespace KaihenKit.FaceAnim
                 Undo.RecordObject(s, "表情アニメーター");
                 s.transition = tr;
                 s.fistWeight = fw;
-                s.stopBlink = sb;
                 s.stopMouth = sm;
                 s.writeDefaults = wd;
                 s.includeFxFaceKeys = fk;

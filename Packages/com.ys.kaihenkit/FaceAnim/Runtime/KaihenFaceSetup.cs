@@ -29,6 +29,22 @@ namespace KaihenKit.FaceAnim
             public Texture2D icon;
         }
 
+        /// <summary>この表情のときの、まばたきの閉じ具合の上限（0〜1。1 = いつもどおり閉じる）</summary>
+        [Serializable]
+        public class BlinkLimit
+        {
+            public AnimationClip clip;
+            [Range(0, 1)] public float max = 1f;
+        }
+
+        public float BlinkMax(AnimationClip clip)
+        {
+            if (clip == null || blinkLimits == null) return 1f;
+            foreach (var b in blinkLimits)
+                if (b != null && b.clip == clip) return Mathf.Clamp01(b.max);
+            return 1f;
+        }
+
         [Serializable]
         public class MenuFace
         {
@@ -45,7 +61,10 @@ namespace KaihenKit.FaceAnim
         public int handPriority;          // 0: 右手優先 1: 左手優先
         public bool priorityMenu;         // ゲーム内のメニューでも優先する手を切り替えられる
         public bool fistWeight = true;    // Fist は握り具合で強さが変わる
-        public bool stopBlink = true;     // 目を動かす表情では、まばたき・目の動きを止める
+        public bool stopBlink = true;     // （前の版の設定。今は blinkMode を使う）
+        public int blinkMode = 2;         // 0: VRChat のまま 1: 目を動かす表情では止める 2: 表情ごとに上限を決める
+        public string blinkShape = "";    // まばたきのシェイプキー（空なら自動）
+        public List<BlinkLimit> blinkLimits = new List<BlinkLimit>();
         public bool stopMouth = true;     // 口を動かす表情では、口パク（リップシンク）を止める
         public int writeDefaults;         // 0: 自動 1: ON 2: OFF
         public bool includeFxFaceKeys = true; // 元の FX の表情で動くシェイプキーも上書きする
@@ -53,5 +72,6 @@ namespace KaihenKit.FaceAnim
         public bool menuIcons = true;
 
         public RuntimeAnimatorController generated;
+        public bool generatedBlink;       // 作った物にまばたきのレイヤーがある（アップロード時に VRChat のまばたきを切る）
     }
 }
