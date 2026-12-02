@@ -143,6 +143,12 @@ namespace KaihenKit.Core
                     go.AddComponent<MeshFilter>().sharedMesh = mesh;
                     var mr = go.AddComponent<MeshRenderer>();
                     mr.sharedMaterials = r.sharedMaterials;
+                    if (r.HasPropertyBlock()) // keep per-renderer overrides
+                    {
+                        var mpb = new MaterialPropertyBlock();
+                        r.GetPropertyBlock(mpb);
+                        mr.SetPropertyBlock(mpb);
+                    }
                     mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     mr.receiveShadows = false;
                     mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
@@ -342,7 +348,23 @@ namespace KaihenKit.Core
         static Color[] Shot(Camera cam, RenderTexture rt, int size, Color bg)
         {
             cam.backgroundColor = bg;
-            cam.Render();
+            // Scene lights with shadows make Unity render a depth texture for this camera too.
+            // Shaders that read depth (Poiyomi contact shadows / depth rim) then paint the face black
+            // in this setup, so keep the scene lights off the capture layer and give them a "far" depth.
+            var lights = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None)
+                .Where(l => (l.cullingMask & (1 << Layer)) != 0 && l.gameObject.name != "KaihenKitIconLight").ToList();
+            var masks = lights.Select(l => l.cullingMask).ToList();
+            try
+            {
+                foreach (var l in lights) l.cullingMask &= ~(1 << Layer);
+                cam.depthTextureMode = DepthTextureMode.None;
+                Shader.SetGlobalTexture("_CameraDepthTexture", Texture2D.blackTexture); // reversed-Z: 0 = far
+                cam.Render();
+            }
+            finally
+            {
+                for (int i = 0; i < lights.Count; i++) if (lights[i] != null) lights[i].cullingMask = masks[i];
+            }
             RenderTexture.active = rt;
             var t = new Texture2D(size, size, TextureFormat.RGBA32, false, false);
             t.ReadPixels(new Rect(0, 0, size, size), 0, 0);
