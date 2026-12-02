@@ -262,24 +262,38 @@ namespace KaihenKit.FaceAnim
         /// </summary>
         public static float EyeClosure(GameObject avatar, AnimationClip clip, SkinnedMeshRenderer smr, string blinkShape)
         {
-            if (avatar == null || clip == null || smr == null || smr.sharedMesh == null || string.IsNullOrEmpty(blinkShape)) return 0f;
+            if (avatar == null || smr == null || smr.sharedMesh == null || string.IsNullOrEmpty(blinkShape)) return 0f;
             var mesh = smr.sharedMesh;
             var info = GetBlinkInfo(mesh, blinkShape);
             if (info.denom <= 1e-12f) return 0f;
-            string path = AnimationUtility.CalculateTransformPath(smr.transform, avatar.transform);
+
+            // The face this expression ends up with: the clip's value for keys it has, the avatar's own value for the rest.
+            // Measured from the mesh with every key at 0 (where the blink shape is defined), not from the avatar's face,
+            // so a face saved half-closed (e.g. eye_close = 49) and expressions that set it back to 0 come out right.
+            var weights = new float[mesh.blendShapeCount];
+            for (int si = 0; si < weights.Length; si++) weights[si] = FacePose.OriginalWeight(smr, si);
+            if (clip != null)
+            {
+                string path = AnimationUtility.CalculateTransformPath(smr.transform, avatar.transform);
+                foreach (var b in AnimationUtility.GetCurveBindings(clip))
+                {
+                    if (b.path != path || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                    int si = mesh.GetBlendShapeIndex(b.propertyName.Substring(11));
+                    if (si < 0) continue;
+                    var curve = AnimationUtility.GetEditorCurve(clip, b);
+                    if (curve != null) weights[si] = curve.Evaluate(0f);
+                }
+            }
+
             var sum = new Vector3[info.probe.Length];
             var frame = new Vector3[mesh.vertexCount];
             bool any = false;
-            foreach (var b in AnimationUtility.GetCurveBindings(clip))
+            for (int si = 0; si < weights.Length; si++)
             {
-                if (b.path != path || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
-                int si = mesh.GetBlendShapeIndex(b.propertyName.Substring(11));
-                if (si < 0) continue;
-                var curve = AnimationUtility.GetEditorCurve(clip, b);
-                if (curve == null) continue;
-                float w = curve.Evaluate(0f) - FacePose.OriginalWeight(smr, si);  // 元の顔からの変化
+                float w = weights[si];
                 if (Mathf.Abs(w) < 0.5f) continue;
                 int fi = mesh.GetBlendShapeFrameCount(si) - 1;
+                if (fi < 0) continue;
                 float fw = mesh.GetBlendShapeFrameWeight(si, fi);
                 if (Mathf.Abs(fw) < 1e-4f) continue;
                 mesh.GetBlendShapeFrameVertices(si, fi, frame, null, null);
@@ -299,8 +313,17 @@ namespace KaihenKit.FaceAnim
                 num += Vector3.Dot(sum[i], d);
                 // Lower lid coming up: the vertex around the closed position that rises most toward the upper lid
                 // (taking the most-rising one ignores vertices that do not move, like the eyeball behind)
+                // Only movement that looks like an eyelid: mostly toward the upper lid and not much longer than a blink
+                // (skips hidden extras such as blush or sweat meshes that pop out from inside the face)
                 float rise = 0f;
-                foreach (var k in info.near[i]) rise = Mathf.Max(rise, -Vector3.Dot(sum[k], dir));
+                foreach (var k in info.near[i])
+                {
+                    var m = sum[k];
+                    float up = -Vector3.Dot(m, dir);
+                    float mag = m.magnitude;
+                    if (up <= 0f || mag > len * 2f || up < mag * 0.5f) continue;
+                    rise = Mathf.Max(rise, up);
+                }
                 num += Mathf.Min(rise, len) * len;
             }
             return Mathf.Clamp01(num / info.denom);
@@ -537,7 +560,8 @@ namespace KaihenKit.FaceAnim
                 float b01 = Mathf.Clamp01(baseV / 100f);
                 float cap = src != null ? ctx.setup.BlinkMax(src) : 1f;
                 // 元から閉じている分（まばたきのキー以外で閉じている分も含む）を引いた残りだけ、まばたきで閉じる
-                float closed = src != null ? Mathf.Max(b01, EyeClosure(ctx.avatar, src, ctx.blinkMesh, ctx.blinkShape)) : b01;
+                // (src == null is the avatar's own face, which may also be saved half-closed)
+                float closed = Mathf.Max(b01, EyeClosure(ctx.avatar, src, ctx.blinkMesh, ctx.blinkShape));
                 float range = Mathf.Max(0f, cap - closed);
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkBaseParam), Flat(b01));
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkRangeParam), Flat(range));
