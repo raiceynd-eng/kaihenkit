@@ -258,6 +258,11 @@ namespace KaihenKit.Expression
                     if (GUILayout.Button(new GUIContent("左右反転", "_L と _R などのキーを入れ替えた版を作ります"), GUILayout.Height(26)))
                         SaveClip(_clipName + "_反転", 1f, true);
                 }
+                if (GUILayout.Button(new GUIContent("😐 いつもの顔を保存（基準の顔）",
+                        "基準の顔（開いたとき、または「今の顔を基準にする」を押したときの顔）を「いつもの顔」として保存します。\n" +
+                        "値が入っているキーと、フォルダ内の表情で動かすキーを全部書くので、表情から元の顔に戻すのに使えます。\n" +
+                        "口パク・まばたき・vrc. のキーは、VRChat の動きを止めないよう書きません。"), GUILayout.Height(24)))
+                    SaveDefaultFace("いつもの顔");
                 if (GUILayout.Button(new GUIContent("フォルダ内の表情のキーをそろえる（WD OFF 向け）",
                         "どれかの表情で使っているキーを、全部の表情に基準の値で書き込みます。表情を切り替えたときに前の表情が残る問題を防ぎます。")))
                     AlignKeys();
@@ -377,6 +382,81 @@ namespace KaihenKit.Expression
             RefreshClips();
             _loaded = path;
             ShowNotification(new GUIContent(Path.GetFileName(path) + " を保存しました（" + values.Count + " キー）"));
+        }
+
+        /// <summary>Shape keys VRChat itself drives on this mesh (lip sync visemes, blink / look up / look down)</summary>
+        HashSet<string> VrcDrivenShapes()
+        {
+            var res = new HashSet<string>();
+            var desc = _avatar != null ? _avatar.GetComponent("VRCAvatarDescriptor") : null;
+            if (desc == null || _face == null || _face.sharedMesh == null) return res;
+            var so = new SerializedObject(desc);
+            var vm = so.FindProperty("VisemeSkinnedMesh");
+            var vs = so.FindProperty("VisemeBlendShapes");
+            if (vm != null && vm.objectReferenceValue == _face && vs != null && vs.isArray)
+                for (int i = 0; i < vs.arraySize; i++)
+                {
+                    var n = vs.GetArrayElementAtIndex(i).stringValue;
+                    if (!string.IsNullOrEmpty(n)) res.Add(n);
+                }
+            var em = so.FindProperty("customEyeLookSettings.eyelidsSkinnedMesh");
+            var es = so.FindProperty("customEyeLookSettings.eyelidsBlendshapes");
+            if (em != null && em.objectReferenceValue == _face && es != null && es.isArray)
+                for (int i = 0; i < es.arraySize; i++)
+                {
+                    int idx = es.GetArrayElementAtIndex(i).intValue;
+                    if (idx >= 0 && idx < _face.sharedMesh.blendShapeCount) res.Add(_face.sharedMesh.GetBlendShapeName(idx));
+                }
+            return res;
+        }
+
+        /// <summary>
+        /// Saves the base face as a clip: keys that are not 0, plus every key the folder's expressions move (so it resets them).
+        /// Skips vrc.*, locked keys, and the keys VRChat drives (lip sync / blink), so those keep working.
+        /// </summary>
+        void SaveDefaultFace(string name)
+        {
+            if (string.IsNullOrEmpty(_folder)) return;
+            KitUtil.EnsureFolder(_folder);
+            string path = _folder + "/" + KitUtil.SafeFileName(name) + ".anim";
+            if (File.Exists(path) && !EditorUtility.DisplayDialog("表情ワークベンチ", Path.GetFileName(path) + " は既にあります。上書きしますか？", "上書き", "やめる")) return;
+
+            var mesh = _face.sharedMesh;
+            var driven = VrcDrivenShapes();
+            RefreshClips();
+            var used = new HashSet<string>();
+            foreach (var p in _clips)
+                if (p != path)
+                    foreach (var k in ReadClip(p).Keys) used.Add(k);
+
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+            bool isNew = clip == null;
+            if (isNew) clip = new AnimationClip();
+            else clip.ClearCurves();
+            string fp = FacePath();
+            int n = 0;
+            for (int i = 0; i < mesh.blendShapeCount && i < _base.Length; i++)
+            {
+                string key = mesh.GetBlendShapeName(i);
+                if (key.StartsWith("vrc.") || Locked(key) || driven.Contains(key)) continue;
+                if (_base[i] <= 0.01f && !used.Contains(key)) continue;
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(fp, typeof(SkinnedMeshRenderer), "blendShape." + key),
+                    AnimationCurve.Constant(0f, 1f / 60f, Mathf.Clamp(_base[i], 0f, 100f)));
+                n++;
+            }
+            if (n == 0)
+            {
+                if (isNew) DestroyImmediate(clip);
+                ShowNotification(new GUIContent("書き込むキーがありません（基準の顔がすべて 0 で、フォルダに表情もありません）"));
+                return;
+            }
+            if (isNew) AssetDatabase.CreateAsset(clip, path);
+            else EditorUtility.SetDirty(clip);
+            AssetDatabase.SaveAssets();
+            _thumbs.Remove(path);
+            RefreshClips();
+            _loaded = path;
+            ShowNotification(new GUIContent(Path.GetFileName(path) + " を保存しました（" + n + " キー）"));
         }
 
         Dictionary<string, float> ReadClip(string path) => ReadClip(AssetDatabase.LoadAssetAtPath<AnimationClip>(path));

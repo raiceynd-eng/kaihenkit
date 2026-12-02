@@ -639,16 +639,14 @@ namespace KaihenKit.Outfit
             var mesh = body.sharedMesh;
 
             var old = avatar.transform.Find(BodyShapesName);
-            if (old != null)
-            {
-                if (!EditorUtility.DisplayDialog("体型ラジアル", "作成済みのラジアルを削除して作り直しますか？", "作り直す", "キャンセル"))
-                    return null;
-                Undo.DestroyObjectImmediate(old.gameObject);
-            }
+            if (old != null && !EditorUtility.DisplayDialog("体型ラジアル", "作成済みのラジアルを削除して作り直しますか？", "作り直す", "キャンセル"))
+                return null;
+            // Decide the path while the old object still references it (so this avatar keeps its own file)
+            string path = KaihenKit.Core.KitUtil.AvatarAssetPath(avatar.gameObject, n => $"{GeneratedDir}/{n}_BodyShapes.controller");
+            if (old != null) Undo.DestroyObjectImmediate(old.gameObject);
 
             // アニメーター（シェイプキー1個につき1レイヤー、Motion Timeで0〜100）
             EnsureFolder(GeneratedDir);
-            string path = $"{GeneratedDir}/{SafeFileName(avatar.name)}_BodyShapes.controller";
             AssetDatabase.DeleteAsset(path);
             var ctrl = AnimatorController.CreateAnimatorControllerAtPath(path);
             string bodyPath = AnimationUtility.CalculateTransformPath(body.transform, avatar.transform);

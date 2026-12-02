@@ -53,8 +53,23 @@ namespace KaihenKit.MaterialTool
             if (_avatar != null && _mats.Count == 0) Scan();
         }
 
+        GameObject _folderFor;
+        string _folderCache;
+
+        /// <summary>Folder for this avatar's material copies (separate per avatar, even when names match). Cached per avatar</summary>
+        string MaterialFolder()
+        {
+            if (_folderFor != _avatar || _folderCache == null)
+            {
+                _folderFor = _avatar;
+                _folderCache = KitUtil.AvatarAssetPath(_avatar, n => KitUtil.GeneratedDir + "/Materials/" + n);
+            }
+            return _folderCache;
+        }
+
         void Scan()
         {
+            _folderCache = null; // the avatar's materials may have changed
             var prevOn = new HashSet<Material>(_mats.Where(m => m.on).Select(m => m.mat));
             _mats.Clear();
             if (_avatar == null) return;
@@ -367,7 +382,7 @@ namespace KaihenKit.MaterialTool
                 "ショップのマテリアルを直接いじると、同じマテリアルを使う他のアバターや Prefab まで変わってしまいます。\n" +
                 "「改変用にコピー」すると、選んだマテリアルを複製して、このアバターだけ差し替えます（Undo 可）。", MessageType.None);
             var sel = _mats.Where(m => m.on).ToList();
-            string folder = KitUtil.GeneratedDir + "/Materials/" + KitUtil.SafeFileName(_avatar.name);
+            string folder = MaterialFolder();
             GUILayout.Label("保存先: " + folder, EditorStyles.miniLabel);
             using (new EditorGUI.DisabledScope(sel.Count == 0))
             {
@@ -409,7 +424,8 @@ namespace KaihenKit.MaterialTool
             foreach (var row in sel)
             {
                 string src = AssetDatabase.GetAssetPath(row.mat);
-                if (!string.IsNullOrEmpty(src) && src.StartsWith(folder + "/", StringComparison.Ordinal)) continue; // もうコピー済み
+                // Already this avatar's own copy (and no other avatar in the open scenes shares it)
+                if (!string.IsNullOrEmpty(src) && src.StartsWith(folder + "/", StringComparison.Ordinal) && !KitUtil.MaterialUsedOutside(row.mat, _avatar)) continue;
                 string dst = AssetDatabase.GenerateUniqueAssetPath(folder + "/" + KitUtil.SafeFileName(row.mat.name) + ".mat");
                 var copy = new Material(row.mat);
                 AssetDatabase.CreateAsset(copy, dst);

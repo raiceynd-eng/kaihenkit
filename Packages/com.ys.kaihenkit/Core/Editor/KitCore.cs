@@ -102,6 +102,66 @@ namespace KaihenKit.Core
             return s.Replace('/', '_');
         }
 
+        /// <summary>
+        /// Path of a file or folder generated for this avatar. pathFor turns a name ("Avatar", "Avatar_2", ...) into a path.
+        /// Avatars with the same name (e.g. in another scene) get "_2", "_3"... so they never overwrite each other's files.
+        /// Returns the path this avatar already uses; otherwise the first one that does not exist yet.
+        /// </summary>
+        public static string AvatarAssetPath(GameObject avatar, Func<string, string> pathFor)
+        {
+            string baseName = SafeFileName(avatar != null ? avatar.name : "");
+            string free = null;
+            for (int n = 1; n <= 30; n++)
+            {
+                string p = pathFor(n == 1 ? baseName : baseName + "_" + n);
+                bool exists = AssetDatabase.IsValidFolder(p) || File.Exists(p);
+                if (!exists)
+                {
+                    if (free == null) free = p;
+                    continue;
+                }
+                if (avatar != null && UsesAssetsUnder(avatar, p)) return p;
+            }
+            return free ?? pathFor(baseName + "_" + Guid.NewGuid().ToString("N").Substring(0, 6));
+        }
+
+        /// <summary>Whether a component under the avatar references the asset at path (or anything inside the folder at path)</summary>
+        public static bool UsesAssetsUnder(GameObject avatar, string path)
+        {
+            if (avatar == null || string.IsNullOrEmpty(path)) return false;
+            bool folder = AssetDatabase.IsValidFolder(path);
+            string prefix = path + "/";
+            foreach (var c in avatar.GetComponentsInChildren<Component>(true))
+            {
+                if (c == null || c is Transform) continue;
+                var it = new SerializedObject(c).GetIterator();
+                while (it.Next(true))
+                {
+                    if (it.propertyType != SerializedPropertyType.ObjectReference) continue;
+                    int id = it.objectReferenceInstanceIDValue;
+                    if (id == 0) continue;
+                    string p = AssetDatabase.GetAssetPath(id);
+                    if (string.IsNullOrEmpty(p)) continue;
+                    if (folder ? p.StartsWith(prefix, StringComparison.Ordinal) : p == path) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Whether a renderer outside the avatar (in the open scenes) uses this material</summary>
+        public static bool MaterialUsedOutside(Material mat, GameObject avatar)
+        {
+            if (mat == null) return false;
+            foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>(true))
+            {
+                if (r == null || (avatar != null && r.transform.IsChildOf(avatar.transform))) continue;
+                if (EditorUtility.IsPersistent(r)) continue;
+                foreach (var m in r.sharedMaterials)
+                    if (m == mat) return true;
+            }
+            return false;
+        }
+
         public static bool Has(string text, string search)
         {
             return !string.IsNullOrEmpty(text) && text.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;

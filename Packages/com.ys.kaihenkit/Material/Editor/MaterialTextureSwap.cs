@@ -341,12 +341,13 @@ namespace KaihenKit.MaterialTool
             var mats = new List<Material>();
             if (_swapDup)
             {
-                string folder = KitUtil.GeneratedDir + "/Materials/" + KitUtil.SafeFileName(_avatar.name);
+                string folder = MaterialFolder();
                 KitUtil.EnsureFolder(folder);
                 foreach (var row in targets)
                 {
                     string src = AssetDatabase.GetAssetPath(row.mat);
-                    if (!string.IsNullOrEmpty(src) && src.StartsWith(folder + "/", StringComparison.Ordinal))
+                    // Already this avatar's own copy (and no other avatar in the open scenes shares it): edit it as is
+                    if (!string.IsNullOrEmpty(src) && src.StartsWith(folder + "/", StringComparison.Ordinal) && !KitUtil.MaterialUsedOutside(row.mat, _avatar))
                     {
                         mats.Add(row.mat);
                         continue;

@@ -479,8 +479,8 @@ namespace KaihenKit.Body
                     var tr = s.transforms.FirstOrDefault(o => o.t == t);
                     if (tr != null && (t.localPosition != b.pos || t.localScale != b.scale))
                     {
-                        // 体型で動かした後の位置からのずれを、元の位置にも足す（長さの倍率は元の位置にかかるので、比で戻す）
-                        tr.pos += t.localPosition - b.pos;
+                        // 体型で動かした後の位置からのずれを、元の位置にも足す（長さの倍率は元の位置にかかるので、倍率で割ってから足す）
+                        tr.pos += SafeDiv(t.localPosition - b.pos, PosFactor(s, t));
                         tr.scale = Vector3.Scale(tr.scale, SafeDiv(t.localScale, b.scale));
                         changed = true;
                     }
@@ -496,6 +496,19 @@ namespace KaihenKit.Body
                 if (changed) EditorUtility.SetDirty(s);
             }
             EndShapeUndo();
+        }
+
+        /// <summary>The length multiplier the sliders apply to this bone's local position (1 if none)</summary>
+        Vector3 PosFactor(KaihenBodyShape s, Transform t)
+        {
+            var m = Vector3.one;
+            if (s == null || t == null) return m;
+            foreach (var c in BuildChanges(s, false))
+            {
+                if (c.op != Op.MulPos) continue;
+                if (c.t == t || (s.syncOutfits && Counterparts(c.t).Contains(t))) m = Vector3.Scale(m, c.v);
+            }
+            return m;
         }
 
         void ResetShape()

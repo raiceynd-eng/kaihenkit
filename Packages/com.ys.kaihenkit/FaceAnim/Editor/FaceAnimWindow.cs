@@ -469,13 +469,15 @@ namespace KaihenKit.FaceAnim
         void Build()
         {
             StopPreview();
+            FacePose.Stop(); // also previews from other windows, so the plain face is read
             var s = _setup;
             Undo.SetCurrentGroupName("表情アニメーター作成");
             int group = Undo.GetCurrentGroup();
             try
             {
-                if (s.menuIcons) MakeIcons(s);
-                var msg = FaceAnimBuilder.Build(s, _avatar);
+                string folder = FaceAnimBuilder.AvatarFolder(_avatar);
+                if (s.menuIcons) MakeIcons(s, folder);
+                var msg = FaceAnimBuilder.Build(s, _avatar, folder);
                 _status = msg ?? "表情が1つも入っていません。";
                 _statusType = msg != null ? MessageType.Info : MessageType.Warning;
                 EditorUtility.SetDirty(s);
@@ -493,9 +495,9 @@ namespace KaihenKit.FaceAnim
             Undo.CollapseUndoOperations(group);
         }
 
-        void MakeIcons(KaihenFaceSetup s)
+        void MakeIcons(KaihenFaceSetup s, string avatarFolder)
         {
-            string folder = KitUtil.GeneratedDir + "/FaceAnimator/" + KitUtil.SafeFileName(_avatar.name) + "/Icons";
+            string folder = avatarFolder + "/Icons";
             var jobs = new List<(string name, AnimationClip clip, System.Action<Texture2D> set)>();
             foreach (var m in s.menuFaces)
                 if (m.clip != null && (m.icon == null || AssetDatabase.GetAssetPath(m.icon).StartsWith(folder)))

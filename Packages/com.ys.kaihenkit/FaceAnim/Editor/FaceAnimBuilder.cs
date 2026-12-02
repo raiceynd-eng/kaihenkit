@@ -193,40 +193,81 @@ namespace KaihenKit.FaceAnim
             return !string.IsNullOrEmpty(s.blinkShape) ? s.blinkShape : DetectBlinkShape(avatar);
         }
 
-        // まばたきで動く頂点（まぶた）と、その動き
-        static readonly Dictionary<(Mesh, string), (int[] idx, Vector3[] d, float denom)> s_blinkDelta = new Dictionary<(Mesh, string), (int[], Vector3[], float)>();
-
-        static (int[] idx, Vector3[] d, float denom) BlinkDelta(Mesh mesh, string shape)
+        // Eyelid vertices moved by the blink shape, plus the vertices around where each one lands when closed (the lower lid)
+        class BlinkInfo
         {
-            if (s_blinkDelta.TryGetValue((mesh, shape), out var r)) return r;
+            public int[] probe;      // vertices to read: [0, nUpper) upper lid, the rest are lower-lid candidates
+            public int nUpper;
+            public Vector3[] d;      // blink movement of each upper-lid vertex
+            public int[][] near;     // for each upper-lid vertex: indices into probe of the vertices around its closed position
+            public float denom;      // sum of |d|^2
+        }
+
+        static readonly Dictionary<(Mesh, string), BlinkInfo> s_blinkInfo = new Dictionary<(Mesh, string), BlinkInfo>();
+
+        static BlinkInfo GetBlinkInfo(Mesh mesh, string shape)
+        {
+            if (s_blinkInfo.TryGetValue((mesh, shape), out var r)) return r;
+            r = new BlinkInfo { probe = new int[0], d = new Vector3[0], near = new int[0][] };
             int si = mesh.GetBlendShapeIndex(shape);
-            r = (new int[0], new Vector3[0], 0f);
-            if (si >= 0)
+            if (si >= 0 && mesh.vertexCount > 0)
             {
                 var all = new Vector3[mesh.vertexCount];
                 mesh.GetBlendShapeFrameVertices(si, mesh.GetBlendShapeFrameCount(si) - 1, all, null, null);
                 float max = all.Max(v => v.sqrMagnitude);
-                // よく動く頂点（まぶた）だけ
-                var idx = Enumerable.Range(0, all.Length).Where(i => all[i].sqrMagnitude > max * 0.04f).ToArray();
-                var d = idx.Select(i => all[i]).ToArray();
-                r = (idx, d, d.Sum(v => v.sqrMagnitude));
+                // Vertices the blink moves a lot (the eyelids)
+                var upper = Enumerable.Range(0, all.Length).Where(i => all[i].sqrMagnitude > max * 0.04f).ToArray();
+                var inUpper = new HashSet<int>(upper);
+                var verts = mesh.vertices;
+
+                // Where each eyelid vertex goes when the eye is closed = where the lower lid is
+                var closedPos = upper.Select(i => verts[i] + all[i]).ToArray();
+                var radius = upper.Select(i => Mathf.Max(all[i].magnitude * 0.4f, 1e-5f)).ToArray();
+                var bounds = new Bounds(closedPos.Length > 0 ? closedPos[0] : Vector3.zero, Vector3.zero);
+                foreach (var p in closedPos) bounds.Encapsulate(p);
+                bounds.Expand(radius.DefaultIfEmpty(0f).Max() * 2f);
+                var pool = Enumerable.Range(0, verts.Length).Where(j => !inUpper.Contains(j) && bounds.Contains(verts[j])).ToArray();
+
+                var probe = new List<int>(upper);
+                var probeOf = new Dictionary<int, int>();
+                var near = new int[upper.Length][];
+                for (int i = 0; i < upper.Length; i++)
+                {
+                    var list = new List<int>();
+                    float r2 = radius[i] * radius[i];
+                    foreach (var j in pool)
+                    {
+                        if ((verts[j] - closedPos[i]).sqrMagnitude > r2) continue;
+                        if (!probeOf.TryGetValue(j, out var k))
+                        {
+                            k = probe.Count;
+                            probe.Add(j);
+                            probeOf[j] = k;
+                        }
+                        list.Add(k);
+                    }
+                    near[i] = list.ToArray();
+                }
+                var d = upper.Select(i => all[i]).ToArray();
+                r = new BlinkInfo { probe = probe.ToArray(), nUpper = upper.Length, d = d, near = near, denom = d.Sum(v => v.sqrMagnitude) };
             }
-            s_blinkDelta[(mesh, shape)] = r;
+            s_blinkInfo[(mesh, shape)] = r;
             return r;
         }
 
         /// <summary>
         /// この表情で、まぶたが「まばたき何回分」閉じているか（0〜1）。
-        /// まばたきのシェイプキー以外（笑い目・なごみ目など）で閉じている分も、まぶたの頂点の動きから計算する
+        /// まばたきのシェイプキー以外（笑い目・なごみ目など）で閉じている分も、まぶたの頂点の動きから計算する。
+        /// 上まぶたが下がった分に加えて、下まぶたが上がった分（下から細める笑い目）も数える
         /// </summary>
         public static float EyeClosure(GameObject avatar, AnimationClip clip, SkinnedMeshRenderer smr, string blinkShape)
         {
             if (avatar == null || clip == null || smr == null || smr.sharedMesh == null || string.IsNullOrEmpty(blinkShape)) return 0f;
             var mesh = smr.sharedMesh;
-            var (idx, bd, denom) = BlinkDelta(mesh, blinkShape);
-            if (denom <= 1e-12f) return 0f;
+            var info = GetBlinkInfo(mesh, blinkShape);
+            if (info.denom <= 1e-12f) return 0f;
             string path = AnimationUtility.CalculateTransformPath(smr.transform, avatar.transform);
-            var sum = new Vector3[idx.Length];
+            var sum = new Vector3[info.probe.Length];
             var frame = new Vector3[mesh.vertexCount];
             bool any = false;
             foreach (var b in AnimationUtility.GetCurveBindings(clip))
@@ -243,13 +284,26 @@ namespace KaihenKit.FaceAnim
                 if (Mathf.Abs(fw) < 1e-4f) continue;
                 mesh.GetBlendShapeFrameVertices(si, fi, frame, null, null);
                 float k = w / fw;
-                for (int i = 0; i < idx.Length; i++) sum[i] += frame[idx[i]] * k;
+                for (int i = 0; i < info.probe.Length; i++) sum[i] += frame[info.probe[i]] * k;
                 any = true;
             }
             if (!any) return 0f;
-            float dot = 0f;
-            for (int i = 0; i < idx.Length; i++) dot += Vector3.Dot(sum[i], bd[i]);
-            return Mathf.Clamp01(dot / denom);
+            float num = 0f;
+            for (int i = 0; i < info.nUpper; i++)
+            {
+                var d = info.d[i];
+                float len = d.magnitude;
+                if (len < 1e-7f) continue;
+                var dir = d / len;
+                // Upper lid coming down
+                num += Vector3.Dot(sum[i], d);
+                // Lower lid coming up: the vertex around the closed position that rises most toward the upper lid
+                // (taking the most-rising one ignores vertices that do not move, like the eyeball behind)
+                float rise = 0f;
+                foreach (var k in info.near[i]) rise = Mathf.Max(rise, -Vector3.Dot(sum[k], dir));
+                num += Mathf.Min(rise, len) * len;
+            }
+            return Mathf.Clamp01(num / info.denom);
         }
 
         /// <summary>この表情が目のシェイプキーを動かすか（まばたきの画面で、上限を合わせた方がいい表情を先に出すため）</summary>
@@ -325,11 +379,19 @@ namespace KaihenKit.FaceAnim
             public string blinkShape;
         }
 
-        public static string Build(KaihenFaceSetup setup, GameObject avatar)
+        /// <summary>Folder for this avatar's generated files (separate per avatar, even when names match)</summary>
+        public static string AvatarFolder(GameObject avatar)
         {
+            return KitUtil.AvatarAssetPath(avatar, n => KitUtil.GeneratedDir + "/FaceAnimator/" + n);
+        }
+
+        public static string Build(KaihenFaceSetup setup, GameObject avatar, string folder = null)
+        {
+            // Read the face without any kit preview applied (another window may be showing an expression)
+            FacePose.Stop();
             var ctx = new Ctx { setup = setup, avatar = avatar };
             ctx.wd = setup.writeDefaults == 0 ? DetectWriteDefaults(avatar) : setup.writeDefaults == 1;
-            ctx.folder = KitUtil.GeneratedDir + "/FaceAnimator/" + KitUtil.SafeFileName(avatar.name);
+            ctx.folder = folder ?? AvatarFolder(avatar);
             KitUtil.EnsureFolder(ctx.folder);
             KitUtil.EnsureFolder(ctx.folder + "/Clips");
 
@@ -369,7 +431,7 @@ namespace KaihenKit.FaceAnim
                     ctx.blink = true;
                     ctx.blinkMesh = bm;
                     ctx.blinkShape = bn;
-                    s_blinkDelta.Clear();
+                    s_blinkInfo.Clear();
                     ctx.blinkBinding = EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(bm.transform, avatar.transform), typeof(SkinnedMeshRenderer), "blendShape." + bn);
                     ctx.blinkDefault = bm.GetBlendShapeWeight(bm.sharedMesh.GetBlendShapeIndex(bn));
                     ctx.keys.Remove(ctx.blinkBinding);
@@ -705,11 +767,15 @@ namespace KaihenKit.FaceAnim
                 AnimationUtility.SetEditorCurve(c, b, curve);
                 return SaveClip(ctx, c, name);
             }
-            var zeroLong = Make("_Blink_Open1s", Flat(0f, 1f));       // 待つ間（1秒の長さ）
-            var zeroShort = Make("_Blink_Open", Flat(0f));
-            var closed = Make("_Blink_Closed", Flat(100f));
+            // Every clip inside one blend tree has the same length. Unity averages the children's lengths by weight,
+            // so mixing lengths would make the blink faster and the waits shorter depending on the expression
+            const float BlinkLen = 0.2f;
+            var zeroLong = Make("_Blink_Open1s", Flat(0f, 1f));            // 待つ間（1秒の長さ）
+            var closedLong = Make("_Blink_Closed1s", Flat(100f, 1f));
+            var zeroShort = Make("_Blink_Open", Flat(0f, BlinkLen));
+            var closed = Make("_Blink_Closed", Flat(100f, BlinkLen));
             var blinkCurve = new AnimationCurve(
-                new Keyframe(0f, 0f), new Keyframe(0.06f, 100f), new Keyframe(0.1f, 100f), new Keyframe(0.2f, 0f));
+                new Keyframe(0f, 0f), new Keyframe(0.06f, 100f), new Keyframe(0.1f, 100f), new Keyframe(BlinkLen, 0f));
             var blinkAnim = Make("_Blink_Anim", blinkCurve);
 
             BlendTree Direct(string name, params (Motion m, string p)[] children)
@@ -719,7 +785,7 @@ namespace KaihenKit.FaceAnim
                 bt.children = children.Select(x => new ChildMotion { motion = x.m, directBlendParameter = x.p, timeScale = 1f }).ToArray();
                 return bt;
             }
-            var openTree = Direct("Blink Open", (zeroLong, OneParam), (closed, BlinkBaseParam));
+            var openTree = Direct("Blink Open", (zeroLong, OneParam), (closedLong, BlinkBaseParam));
             var blinkTree = Direct("Blink", (zeroShort, OneParam), (closed, BlinkBaseParam), (blinkAnim, BlinkRangeParam));
 
             var sm = new AnimatorStateMachine { name = "Kaihen Blink", hideFlags = HideFlags.HideInHierarchy };

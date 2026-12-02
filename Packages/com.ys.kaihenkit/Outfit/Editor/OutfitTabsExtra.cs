@@ -267,7 +267,7 @@ namespace KaihenKit.Outfit
 
         string CoordControllerPath()
         {
-            return $"{GeneratedDir}/{SafeFileName(avatar.name)}_Coords.controller";
+            return KaihenKit.Core.KitUtil.AvatarAssetPath(avatar.gameObject, n => $"{GeneratedDir}/{n}_Coords.controller");
         }
 
         void ScanCoordRows()
@@ -551,11 +551,12 @@ namespace KaihenKit.Outfit
 
         string GenerateCoords()
         {
+            // Decide the path while the old object still references it (so this avatar keeps its own file)
+            string path = CoordControllerPath();
             var old = avatar.transform.Find(CoordsName);
             if (old != null) Undo.DestroyObjectImmediate(old.gameObject);
 
             EnsureFolder(GeneratedDir);
-            string path = CoordControllerPath();
             AssetDatabase.DeleteAsset(path);
             var ctrl = AnimatorController.CreateAnimatorControllerAtPath(path);
             ctrl.AddParameter(CoordParam, AnimatorControllerParameterType.Int);
@@ -688,7 +689,7 @@ namespace KaihenKit.Outfit
         {
             var holders = FindToggleHolders();
             if (holders.Count == 0) return "トグルがまだありません";
-            string folder = $"{GeneratedDir}/Icons/{SafeFileName(avatar.name)}";
+            string folder = KaihenKit.Core.KitUtil.AvatarAssetPath(avatar.gameObject, n => $"{GeneratedDir}/Icons/{n}");
             var opt = IconOptions();
             int n = 0, skipped = 0;
             try
