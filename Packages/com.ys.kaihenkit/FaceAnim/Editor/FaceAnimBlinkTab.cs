@@ -308,6 +308,7 @@ namespace KaihenKit.FaceAnim
             }
             _previewing = clip;
             _previewBlink = true;
+            _previewLip = -1;
         }
 
         void RefreshBlinkPreview()

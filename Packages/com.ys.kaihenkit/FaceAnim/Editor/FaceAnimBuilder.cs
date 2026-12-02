@@ -347,6 +347,23 @@ namespace KaihenKit.FaceAnim
             return false;
         }
 
+        /// <summary>Whether this expression moves mouth shape keys (then "stop lip sync" keeps the mouth while it is shown)</summary>
+        public static bool MovesMouth(GameObject avatar, AnimationClip clip)
+        {
+            if (avatar == null || clip == null) return false;
+            var (_, mouthSet) = DescriptorShapes(avatar);
+            foreach (var b in AnimationUtility.GetCurveBindings(clip))
+            {
+                if (b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                string n = b.propertyName.Substring(11);
+                if (!mouthSet.Contains(n) && !IsMouthName(n)) continue;
+                float def = FacePose.OriginalValue(avatar, b, out var dv) ? dv : 0f;
+                var curve = AnimationUtility.GetEditorCurve(clip, b);
+                if (curve != null && curve.keys.Any(k => Mathf.Abs(k.value - def) > 1f)) return true;
+            }
+            return false;
+        }
+
         static AnimationClip ClipOf(Motion m)
         {
             if (m is AnimationClip c) return c;

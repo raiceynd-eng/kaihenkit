@@ -12,7 +12,7 @@ namespace KaihenKit.FaceAnim
     public partial class FaceAnimWindow : EditorWindow
     {
         const string RootName = "表情アニメーター";
-        static readonly string[] Tabs = { "✋ ジェスチャー", "📋 メニューで選ぶ表情", "😑 まばたき", "⚙ 設定" };
+        static readonly string[] Tabs = { "✋ ジェスチャー", "📋 メニューで選ぶ表情", "😑 まばたき", "👄 口パク", "⚙ 設定" };
 
         GameObject _avatar;
         KaihenFaceSetup _setup;
@@ -35,12 +35,14 @@ namespace KaihenKit.FaceAnim
         {
             StopPreview();
             ClearBlinkThumbs();
+            ClearLipThumbs();
         }
 
         void SetAvatar(GameObject a)
         {
             StopPreview();
             ClearBlinkThumbs();
+            ClearLipThumbs();
             _snapFor = null;
             _avatar = a != null ? KitUtil.FindAvatarRoot(a) ?? a : null;
             _setup = null;
@@ -74,6 +76,7 @@ namespace KaihenKit.FaceAnim
                 return;
             }
             _previewing = clip;
+            _previewLip = -1;
         }
 
         void StopPreview()
@@ -81,6 +84,7 @@ namespace KaihenKit.FaceAnim
             if (_previewing != null) FacePose.Stop();
             _previewing = null;
             _previewBlink = false;
+            _previewLip = -1;
         }
 
         bool ClipField(string label, ref AnimationClip clip, float labelW = 120f)
@@ -157,7 +161,8 @@ namespace KaihenKit.FaceAnim
                 case 0: DrawGesture(); break;
                 case 1: DrawMenuFaces(); break;
                 case 2: DrawBlink(); break;
-                case 3: DrawSettings(); break;
+                case 3: DrawLip(); break;
+                case 4: DrawSettings(); break;
             }
             EditorGUILayout.EndScrollView();
 
