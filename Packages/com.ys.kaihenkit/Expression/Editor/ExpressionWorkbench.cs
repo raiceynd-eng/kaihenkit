@@ -21,6 +21,9 @@ namespace KaihenKit.Expression
         };
         const string LockKey = "KaihenKit.Expr.Locks";
         const string FolderKey = "KaihenKit.Expr.Folder";
+        const string WideKey = "KaihenKit.Expr.Wide";
+        // Range for "beyond 100" mode. Unity applies weights outside 0-100 unless the project clamps them
+        const float WideMin = -100f, WideMax = 200f;
 
         GameObject _avatar;
         SkinnedMeshRenderer _face;
@@ -31,6 +34,7 @@ namespace KaihenKit.Expression
         string _filter = "";
         bool _changedOnly;
         bool _hideVrc = true;
+        bool _wide;
         string _locks;
         string _folder = "";
         string _clipName = "新しい表情";
@@ -68,6 +72,7 @@ namespace KaihenKit.Expression
         void OnEnable()
         {
             _locks = EditorPrefs.GetString(LockKey, "vrc.,輪郭,contour,Contour,cheek_line");
+            _wide = EditorPrefs.GetBool(WideKey, false);
         }
 
         void OnDisable()
@@ -181,6 +186,20 @@ namespace KaihenKit.Expression
                 _filter = GUILayout.TextField(_filter, EditorStyles.toolbarSearchField);
                 _changedOnly = GUILayout.Toggle(_changedOnly, "変えた物だけ", EditorStyles.toolbarButton, GUILayout.Width(74));
                 _hideVrc = GUILayout.Toggle(_hideVrc, "vrc.を隠す", EditorStyles.toolbarButton, GUILayout.Width(64));
+                EditorGUI.BeginChangeCheck();
+                _wide = GUILayout.Toggle(_wide, new GUIContent("100超え", "スライダーを -100〜200 まで動かせるようにします（100 より強く、またはマイナスで逆向きに）"), EditorStyles.toolbarButton, GUILayout.Width(56));
+                if (EditorGUI.EndChangeCheck()) EditorPrefs.SetBool(WideKey, _wide);
+            }
+            if (_wide)
+            {
+                if (PlayerSettings.legacyClampBlendShapeWeights)
+                {
+                    EditorGUILayout.HelpBox("このプロジェクトは、シェイプキーを 0〜100 で止める設定（Clamp BlendShapes）になっているので、100 を超えても形が変わりません。", MessageType.Warning);
+                    if (GUILayout.Button("止める設定を外す（Project Settings > Player）"))
+                        PlayerSettings.legacyClampBlendShapeWeights = false;
+                }
+                else
+                    GUILayout.Label("100 を超えると形が崩れやすいです。キーによっては、マイナスで逆向きに動きます。", EditorStyles.wordWrappedMiniLabel);
             }
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -208,7 +227,9 @@ namespace KaihenKit.Expression
                 {
                     GUILayout.Label(new GUIContent((locked ? "🔒" : "") + name, name), GUILayout.Width(150));
                     EditorGUI.BeginChangeCheck();
-                    float nw = EditorGUILayout.Slider(w, 0f, 100f);
+                    // Rows already outside 0-100 (e.g. loaded from an animation) always show the wide range
+                    float lo = _wide || w < 0f ? WideMin : 0f, hi = _wide || w > 100f ? WideMax : 100f;
+                    float nw = EditorGUILayout.Slider(w, lo, hi);
                     if (EditorGUI.EndChangeCheck())
                     {
                         Undo.RecordObject(_face, "表情");
@@ -356,10 +377,10 @@ namespace KaihenKit.Expression
                 if (n.StartsWith("vrc.") || Locked(n)) continue;
                 float w = _face.GetBlendShapeWeight(i);
                 float b = _base[i];
-                bool use = _saveMode == 0 ? Mathf.Abs(w - b) > 0.01f : w > 0.01f;
+                bool use = _saveMode == 0 ? Mathf.Abs(w - b) > 0.01f : Mathf.Abs(w) > 0.01f;
                 if (!use) continue;
                 float v = b + (w - b) * strength;
-                values[mirror ? MirrorName(n, all) : n] = Mathf.Clamp(v, 0f, 100f);
+                values[mirror ? MirrorName(n, all) : n] = Mathf.Clamp(v, WideMin, WideMax);
             }
             if (values.Count == 0)
             {
@@ -439,9 +460,9 @@ namespace KaihenKit.Expression
             {
                 string key = mesh.GetBlendShapeName(i);
                 if (key.StartsWith("vrc.") || Locked(key) || driven.Contains(key)) continue;
-                if (_base[i] <= 0.01f && !used.Contains(key)) continue;
+                if (Mathf.Abs(_base[i]) <= 0.01f && !used.Contains(key)) continue;
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(fp, typeof(SkinnedMeshRenderer), "blendShape." + key),
-                    AnimationCurve.Constant(0f, 1f / 60f, Mathf.Clamp(_base[i], 0f, 100f)));
+                    AnimationCurve.Constant(0f, 1f / 60f, Mathf.Clamp(_base[i], WideMin, WideMax)));
                 n++;
             }
             if (n == 0)
