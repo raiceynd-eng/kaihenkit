@@ -65,7 +65,7 @@ namespace KaihenKit.MaterialTool
 
         Material _swapSrc;
         List<SwapRow> _swapRows = new List<SwapRow>();
-        bool _swapST = true, _swapFlags = true, _swapDup, _swapShowEmpty;
+        bool _swapST = true, _swapFlags = true, _swapShowEmpty;
         Vector2 _swapScroll;
 
         static string RoleOf(string prop)
@@ -325,7 +325,6 @@ namespace KaihenKit.MaterialTool
             {
                 _swapST = GUILayout.Toggle(_swapST, new GUIContent("タイリングも", "テクスチャの繰り返し・ずらしの値も一緒に移します"), EditorStyles.miniButton);
                 _swapFlags = GUILayout.Toggle(_swapFlags, new GUIContent("機能を ON", "MatCap・ノーマル・発光などを入れたとき、その機能のチェックも ON にします"), EditorStyles.miniButton);
-                _swapDup = GUILayout.Toggle(_swapDup, new GUIContent("コピーしてから", "入れ先を改変用にコピーしてから差し替えます（ショップのマテリアルを直接変えない）"), EditorStyles.miniButton);
             }
             int count = _swapRows.Count(r => r.on && r.tex != null);
             using (new EditorGUI.DisabledScope(targets.Count == 0 || count == 0))
@@ -338,45 +337,14 @@ namespace KaihenKit.MaterialTool
 
         void ApplySwap(List<MatRow> targets)
         {
-            var mats = new List<Material>();
-            if (_swapDup)
-            {
-                string folder = MaterialFolder();
-                KitUtil.EnsureFolder(folder);
-                foreach (var row in targets)
-                {
-                    string src = AssetDatabase.GetAssetPath(row.mat);
-                    // Already this avatar's own copy (and no other avatar in the open scenes shares it): edit it as is
-                    if (!string.IsNullOrEmpty(src) && src.StartsWith(folder + "/", StringComparison.Ordinal) && !KitUtil.MaterialUsedOutside(row.mat, _avatar))
-                    {
-                        mats.Add(row.mat);
-                        continue;
-                    }
-                    var copy = new Material(row.mat);
-                    AssetDatabase.CreateAsset(copy, AssetDatabase.GenerateUniqueAssetPath(folder + "/" + KitUtil.SafeFileName(row.mat.name) + ".mat"));
-                    foreach (var r in row.users)
-                    {
-                        Undo.RecordObject(r, "改変用コピー");
-                        var arr = r.sharedMaterials;
-                        for (int i = 0; i < arr.Length; i++)
-                            if (arr[i] == row.mat) arr[i] = copy;
-                        r.sharedMaterials = arr;
-                        EditorUtility.SetDirty(r);
-                    }
-                    mats.Add(copy);
-                }
-            }
-            else mats.AddRange(targets.Select(t => t.mat));
+            // Locked materials can't change, and the source itself needs no change: skip both before copying
+            int locked = targets.Count(t => IsLocked(t.mat));
+            var mats = Editable(targets.Where(t => !IsLocked(t.mat) && t.mat != _swapSrc).ToList());
 
             Undo.RecordObjects(mats.ToArray(), "テクスチャ差し替え");
-            int put = 0, skipped = 0, locked = 0;
+            int put = 0, skipped = 0;
             foreach (var m in mats)
             {
-                if (IsLocked(m))
-                {
-                    locked++;
-                    continue;
-                }
                 foreach (var row in _swapRows.Where(r => r.on && r.tex != null))
                 {
                     var slot = ResolveSlot(m, row);
@@ -400,8 +368,7 @@ namespace KaihenKit.MaterialTool
                 EditorUtility.SetDirty(m);
             }
             AssetDatabase.SaveAssets();
-            if (_swapDup) Scan();
-            var msg = $"{mats.Count - locked} 個のマテリアルに、のべ {put} 枚入れました";
+            var msg = $"{mats.Count} 個のマテリアルに、のべ {put} 枚入れました";
             if (skipped > 0) msg += $"（入れる場所が無い {skipped} 枚は飛ばしました）";
             if (locked > 0) msg += $"　ロック中の {locked} 個は変更していません";
             ShowNotification(new GUIContent(msg));
