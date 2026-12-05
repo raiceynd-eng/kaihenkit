@@ -184,6 +184,45 @@ namespace KaihenKit.Catalog
             "accessory", "accessories", "avatar", "data", "asset", "assets", "ma", "modularavatar"
         };
 
+        // Folders that many packages put files into (Unity, VRChat SDK, TextMesh Pro...). Never a product of their own:
+        // a world asset that brings TextMesh Pro files must not turn "Assets/TextMesh Pro" into that product
+        static readonly HashSet<string> SharedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "TextMesh Pro", "SerializedUdonPrograms", "Plugins", "Editor", "Editor Default Resources", "Resources",
+            "StreamingAssets", "Gizmos", "Standard Assets", "Scenes", "Settings", "XR", "Samples", "AddressableAssetsData",
+            "VRChat Examples", "VRCSDK", "Udon", "UdonSharp", "ClientSim", "KaihenKit_Generated"
+        };
+
+        // Free shaders and tools that avatar / outfit packages often bundle. They stay their own product (named by the folder),
+        // and are not linked to the BOOTH item of the package that happened to bring them
+        static readonly HashSet<string> BundledProducts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "_PoiyomiShaders", "lilToon", "VRCQuestTools", "AvatarOptimizer", "Modular Avatar", "VRLabs", "GestureManager"
+        };
+
+        /// <summary>Is this a shared top-level folder such as "Assets/TextMesh Pro" (not a product)</summary>
+        public static bool IsSharedFolder(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            string[] parts = path.Split('/');
+            return parts.Length == 2 && parts[0] == "Assets" && SharedFolders.Contains(parts[1]);
+        }
+
+        static bool IsBundledProduct(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            string[] parts = path.Split('/');
+            return parts.Length == 2 && parts[0] == "Assets" && BundledProducts.Contains(parts[1]);
+        }
+
+        /// <summary>Remove entries that were registered for shared folders (left by older versions). Returns how many</summary>
+        public static int DropShared()
+        {
+            int n = Data.entries.RemoveAll(e => !e.manual && IsSharedFolder(PathOf(e)));
+            if (n > 0) _byGuid = null;
+            return n;
+        }
+
         public static CatalogData Data
         {
             get
@@ -211,6 +250,13 @@ namespace KaihenKit.Catalog
             foreach (var e in _data.entries)
                 if (e.blmSeen == null) e.blmSeen = new List<string>();
             _byGuid = null;
+            // Older versions could register "Assets/TextMesh Pro" etc. as a product: drop those, and forget them in the shared file
+            if (DropShared() > 0)
+            {
+                Save();
+                Known.MarkDirty();
+                Known.Flush();
+            }
         }
 
         /// <summary>保存のたびに増える番号（表示のまとめ直しに使う）</summary>
@@ -351,6 +397,13 @@ namespace KaihenKit.Catalog
 
         static void RegisterOne(string path, string package, string alias, string shop, List<Entry> result)
         {
+            if (IsSharedFolder(path)) return;
+            if (IsBundledProduct(path))
+            {
+                // Register under its own name, and keep it out of the result so it is not linked to this package's BOOTH item
+                Register(path, null, Path.GetFileName(path));
+                return;
+            }
             bool existed = Find(AssetDatabase.AssetPathToGUID(path)) != null;
             var e = Register(path, package, alias);
             if (e == null || existed) return;
@@ -1044,6 +1097,8 @@ namespace KaihenKit.Catalog
         public static bool Apply(Entry e)
         {
             if (_map == null) _map = Read();
+            string path = AssetDatabase.GUIDToAssetPath(e.guid);
+            if (Catalog.IsSharedFolder(path)) return false;
             KnownItem k;
             if (!_map.TryGetValue(e.guid, out k)) return false;
             if (!string.IsNullOrEmpty(k.alias)) e.alias = k.alias;
@@ -1072,9 +1127,12 @@ namespace KaihenKit.Catalog
             try
             {
                 var map = Read(); // 別の Unity が書いた分を消さないよう、毎回読み直してから足す
+                // Shared folders (TextMesh Pro...) have the same GUID in every project: forget what older versions stored for them
+                foreach (var g in map.Keys.ToList())
+                    if (Catalog.IsSharedFolder(AssetDatabase.GUIDToAssetPath(g))) map.Remove(g);
                 foreach (var e in Catalog.Data.entries)
                 {
-                    if (string.IsNullOrEmpty(e.guid)) continue;
+                    if (string.IsNullOrEmpty(e.guid) || Catalog.IsSharedFolder(Catalog.PathOf(e))) continue;
                     map[e.guid] = new KnownItem
                     {
                         guid = e.guid,
