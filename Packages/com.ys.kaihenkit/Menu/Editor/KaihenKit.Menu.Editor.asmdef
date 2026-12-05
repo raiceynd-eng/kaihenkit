@@ -15,7 +15,9 @@
     "overrideReferences": false,
     "precompiledReferences": [],
     "autoReferenced": true,
-    "defineConstraints": [],
+    "defineConstraints": [
+        "KAIHEN_AVATARS"
+    ],
     "versionDefines": [
         {
             "name": "nadena.dev.modular-avatar",
@@ -26,6 +28,11 @@
             "name": "nadena.dev.ndmf",
             "expression": "",
             "define": "KAIHEN_NDMF"
+        },
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "",
+            "define": "KAIHEN_AVATARS"
         }
     ],
     "noEngineReferences": false

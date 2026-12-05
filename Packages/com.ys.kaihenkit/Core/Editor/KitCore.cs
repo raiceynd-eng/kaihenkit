@@ -309,7 +309,7 @@ namespace KaihenKit.Core
                     {
                         if (!EditorApplication.ExecuteMenuItem(t.menu))
                         {
-                            ShowNotification(new GUIContent("このツールは今は使えません（Modular Avatar が必要なものがあります）"));
+                            ShowNotification(new GUIContent("このツールは今は使えません（Modular Avatar やアバター用の VRChat SDK が必要なものがあります）"));
                         }
                     }
                     GUILayout.Label(t.desc, EditorStyles.wordWrappedMiniLabel);
