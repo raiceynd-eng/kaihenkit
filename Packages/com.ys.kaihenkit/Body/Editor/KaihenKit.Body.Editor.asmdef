@@ -15,13 +15,19 @@
     "precompiledReferences": [],
     "autoReferenced": true,
     "defineConstraints": [
-        "KAIHEN_MA"
+        "KAIHEN_MA",
+        "KAIHEN_AVATARS"
     ],
     "versionDefines": [
         {
             "name": "nadena.dev.modular-avatar",
             "expression": "",
             "define": "KAIHEN_MA"
+        },
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "",
+            "define": "KAIHEN_AVATARS"
         }
     ],
     "noEngineReferences": false
