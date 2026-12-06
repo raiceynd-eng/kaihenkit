@@ -1,10 +1,10 @@
-// 衣装セットアップツール（改変キット版 / Modular Avatar 1.18.7 で確認）
+// 衣装メニュー作成ツール（改変キット版 / Modular Avatar 1.18.7 で確認）
 //  タブ1: 衣装パーツのON/OFFトグル
 //  タブ2: 体のシェイプキーをラジアル(クルクル)で変えるメニュー
 //  タブ3: 服に体と同名のシェイプキーを同期 (MA Blendshape Sync)
 //  タブ4: 貫通対策（衣装ONのとき体のシェイプキーを効かせる / MA Shape Changer）
 //  タブ5: コーデ（複数の衣装トグルをまとめて切り替えるボタン）
-// メニュー: Tools > 改変キット > 衣装セットアップ
+// メニュー: Tools > 改変キット > 衣装メニュー作成
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -52,10 +52,10 @@ namespace KaihenKit.Outfit
         // スタイル
         GUIStyle titleStyle, sectionStyle;
 
-        [MenuItem(KaihenKit.Core.KitUtil.MenuRoot + "衣装セットアップ", priority = 30)]
+        [MenuItem(KaihenKit.Core.KitUtil.MenuRoot + "衣装メニュー作成", priority = 30)]
         static void Open()
         {
-            var w = GetWindow<OutfitToggleGeneratorWindow>("衣装セットアップ");
+            var w = GetWindow<OutfitToggleGeneratorWindow>("衣装メニュー作成");
             w.minSize = new Vector2(420, 500);
         }
 
@@ -122,7 +122,7 @@ namespace KaihenKit.Outfit
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                EditorGUILayout.LabelField("衣装セットアップ", titleStyle);
+                EditorGUILayout.LabelField("衣装メニュー作成", titleStyle);
 
                 EditorGUI.BeginChangeCheck();
                 outfitRoot = (GameObject)EditorGUILayout.ObjectField("衣装", outfitRoot, typeof(GameObject), true);

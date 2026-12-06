@@ -1,4 +1,4 @@
-// 表情ワークベンチ：スライダーで表情を作って .anim で保存。強さ違い・左右反転を一括で作り、フォルダの表情を顔サムネで一覧する
+// 表情作成：スライダーで表情を作って .anim で保存。強さ違い・左右反転を一括で作り、フォルダの表情を顔サムネで一覧する
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
@@ -47,11 +47,11 @@ namespace KaihenKit.Expression
 
         static readonly string[] SaveModes = { "基準から変えたキーだけ", "0以外のキーをすべて" };
 
-        [MenuItem(KitUtil.MenuRoot + "表情ワークベンチ", priority = 55)]
+        [MenuItem(KitUtil.MenuRoot + "表情改変/表情作成", priority = 33)]
         static void Open()
         {
             var w = GetWindow<ExpressionWorkbench>();
-            w.titleContent = new GUIContent("表情ワークベンチ");
+            w.titleContent = new GUIContent("表情作成");
             w.minSize = new Vector2(520, 360);
             if (w._avatar == null) w.SetAvatar(KitUtil.GuessAvatar());
         }
@@ -84,7 +84,7 @@ namespace KaihenKit.Expression
         void OnDestroy()
         {
             if (_face == null || _base == null || !IsChanged()) return;
-            if (EditorUtility.DisplayDialog("表情ワークベンチ", "顔のシェイプキーを、開いたときの状態（基準）に戻しますか？", "戻す", "このまま"))
+            if (EditorUtility.DisplayDialog("表情作成", "顔のシェイプキーを、開いたときの状態（基準）に戻しますか？", "戻す", "このまま"))
                 ResetToBase();
         }
 
@@ -366,7 +366,7 @@ namespace KaihenKit.Expression
             if (string.IsNullOrEmpty(_folder)) return;
             KitUtil.EnsureFolder(_folder);
             string path = _folder + "/" + KitUtil.SafeFileName(name) + ".anim";
-            if (File.Exists(path) && !EditorUtility.DisplayDialog("表情ワークベンチ", Path.GetFileName(path) + " は既にあります。上書きしますか？", "上書き", "やめる")) return;
+            if (File.Exists(path) && !EditorUtility.DisplayDialog("表情作成", Path.GetFileName(path) + " は既にあります。上書きしますか？", "上書き", "やめる")) return;
 
             var mesh = _face.sharedMesh;
             var all = new HashSet<string>(Enumerable.Range(0, mesh.blendShapeCount).Select(mesh.GetBlendShapeName));
@@ -440,7 +440,7 @@ namespace KaihenKit.Expression
             if (string.IsNullOrEmpty(_folder)) return;
             KitUtil.EnsureFolder(_folder);
             string path = _folder + "/" + KitUtil.SafeFileName(name) + ".anim";
-            if (File.Exists(path) && !EditorUtility.DisplayDialog("表情ワークベンチ", Path.GetFileName(path) + " は既にあります。上書きしますか？", "上書き", "やめる")) return;
+            if (File.Exists(path) && !EditorUtility.DisplayDialog("表情作成", Path.GetFileName(path) + " は既にあります。上書きしますか？", "上書き", "やめる")) return;
 
             var mesh = _face.sharedMesh;
             var driven = VrcDrivenShapes();
@@ -536,7 +536,7 @@ namespace KaihenKit.Expression
             if (missing.Count > 0)
             {
                 msg += "（この顔に無いもの " + missing.Count + " 個は飛ばしました）";
-                Debug.Log("[表情ワークベンチ] 顔に無いシェイプキー: " + string.Join(", ", missing));
+                Debug.Log("[表情作成] 顔に無いシェイプキー: " + string.Join(", ", missing));
             }
             ShowNotification(new GUIContent(msg));
         }
@@ -630,7 +630,7 @@ namespace KaihenKit.Expression
             }
             catch (Exception ex)
             {
-                Debug.LogWarning("[表情ワークベンチ] サムネを作れませんでした: " + ex.Message);
+                Debug.LogWarning("[表情作成] サムネを作れませんでした: " + ex.Message);
                 return null;
             }
             finally

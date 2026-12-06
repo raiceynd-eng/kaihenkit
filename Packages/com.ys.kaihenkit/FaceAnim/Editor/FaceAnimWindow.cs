@@ -1,4 +1,4 @@
-// 表情アニメーター：アニメーションを入れていくだけで、ジェスチャー表情・メニューの表情選択・表情パターン切り替えを作る
+// 表情メニュー作成：アニメーションを入れていくだけで、ジェスチャー表情・メニューの表情選択・表情パターン切り替えを作る
 // 作った物は MA（Merge Animator / Parameters / Menu）で入るので、元の FX やメニューは変えない（非破壊）。
 #if UNITY_EDITOR
 using System.Collections.Generic;
@@ -11,7 +11,7 @@ namespace KaihenKit.FaceAnim
 {
     public partial class FaceAnimWindow : EditorWindow
     {
-        const string RootName = "表情アニメーター";
+        const string RootName = "表情アニメーター"; // object name in scenes: keep, or existing setups are not found
         static readonly string[] Tabs = { "✋ ジェスチャー", "📋 メニューで選ぶ表情", "😑 まばたき", "👄 口パク", "⚙ 設定" };
 
         GameObject _avatar;
@@ -22,11 +22,11 @@ namespace KaihenKit.FaceAnim
         MessageType _statusType = MessageType.Info;
         AnimationClip _previewing;
 
-        [MenuItem(KitUtil.MenuRoot + "表情アニメーター", priority = 31)]
+        [MenuItem(KitUtil.MenuRoot + "表情改変/表情メニュー作成", priority = 31)]
         public static void Open()
         {
             var w = GetWindow<FaceAnimWindow>();
-            w.titleContent = new GUIContent("表情アニメーター");
+            w.titleContent = new GUIContent("表情メニュー作成");
             w.minSize = new Vector2(420, 420);
             if (w._avatar == null) w.SetAvatar(KitUtil.GuessAvatar());
         }
@@ -55,7 +55,7 @@ namespace KaihenKit.FaceAnim
         {
             if (_setup != null) return _setup;
             var go = new GameObject(RootName);
-            Undo.RegisterCreatedObjectUndo(go, "表情アニメーター");
+            Undo.RegisterCreatedObjectUndo(go, "表情メニュー作成");
             go.transform.SetParent(_avatar.transform, false);
             _setup = Undo.AddComponent<KaihenFaceSetup>(go);
             return _setup;
@@ -97,7 +97,7 @@ namespace KaihenKit.FaceAnim
                 var c = (AnimationClip)EditorGUILayout.ObjectField(clip, typeof(AnimationClip), false);
                 if (EditorGUI.EndChangeCheck())
                 {
-                    Undo.RecordObject(_setup, "表情アニメーター");
+                    Undo.RecordObject(_setup, "表情メニュー作成");
                     clip = c;
                     EditorUtility.SetDirty(_setup);
                     changed = true;
@@ -153,7 +153,7 @@ namespace KaihenKit.FaceAnim
             {
                 _tab = GUILayout.Toolbar(_tab, Tabs, GUILayout.Height(24));
                 if (GUILayout.Button(new GUIContent("👀 フェイスビューアー", "表情アニメーションを顔のサムネで一覧。そこから欄へドラッグして入れられます"), GUILayout.Width(120), GUILayout.Height(24)))
-                    EditorApplication.ExecuteMenuItem(KitUtil.MenuRoot + "フェイスビューアー");
+                    EditorApplication.ExecuteMenuItem(KitUtil.MenuRoot + "表情改変/フェイスビューアー");
             }
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
             switch (_tab)
@@ -215,7 +215,7 @@ namespace KaihenKit.FaceAnim
                 var icon = (Texture2D)EditorGUILayout.ObjectField(p.icon, typeof(Texture2D), false, GUILayout.Width(40), GUILayout.Height(40));
                 if (EditorGUI.EndChangeCheck())
                 {
-                    Undo.RecordObject(s, "表情アニメーター");
+                    Undo.RecordObject(s, "表情メニュー作成");
                     p.name = name;
                     p.icon = icon;
                     EditorUtility.SetDirty(s);
@@ -233,7 +233,7 @@ namespace KaihenKit.FaceAnim
                 bool sep = GUILayout.Toggle(s.separateHands, "左右で別の表情にする", EditorStyles.miniButton);
                 if (EditorGUI.EndChangeCheck())
                 {
-                    Undo.RecordObject(s, "表情アニメーター");
+                    Undo.RecordObject(s, "表情メニュー作成");
                     s.separateHands = sep;
                     if (sep)
                         foreach (var pp in s.patterns)
@@ -278,7 +278,7 @@ namespace KaihenKit.FaceAnim
                 bool pm = EditorGUILayout.ToggleLeft(new GUIContent("ゲーム内のメニューでも切り替えられるようにする", "メニューに「左手を優先」が増えます（ON で左手優先、OFF で右手優先）。ここで選んだ方が最初の状態になります"), s.priorityMenu);
                 if (EditorGUI.EndChangeCheck())
                 {
-                    Undo.RecordObject(s, "表情アニメーター");
+                    Undo.RecordObject(s, "表情メニュー作成");
                     s.handPriority = pr;
                     s.priorityMenu = pm;
                     EditorUtility.SetDirty(s);
@@ -311,7 +311,7 @@ namespace KaihenKit.FaceAnim
                     int r = EditorGUILayout.Popup(c.right - 1, names, GUILayout.Width(110)) + 1;
                     if (EditorGUI.EndChangeCheck())
                     {
-                        Undo.RecordObject(s, "表情アニメーター");
+                        Undo.RecordObject(s, "表情メニュー作成");
                         c.left = l;
                         c.right = r;
                         EditorUtility.SetDirty(s);
@@ -382,7 +382,7 @@ namespace KaihenKit.FaceAnim
                         var name = EditorGUILayout.TextField(m.name);
                         if (EditorGUI.EndChangeCheck())
                         {
-                            Undo.RecordObject(s, "表情アニメーター");
+                            Undo.RecordObject(s, "表情メニュー作成");
                             m.name = name;
                             m.icon = icon;
                             EditorUtility.SetDirty(s);
@@ -431,7 +431,7 @@ namespace KaihenKit.FaceAnim
             bool mi = EditorGUILayout.Toggle(new GUIContent("メニューに顔のアイコンを付ける", "作成するときに、それぞれの表情の顔を撮ってアイコンにします（自分でアイコンを入れた所はそのまま）"), s.menuIcons);
             if (EditorGUI.EndChangeCheck())
             {
-                Undo.RecordObject(s, "表情アニメーター");
+                Undo.RecordObject(s, "表情メニュー作成");
                 s.transition = tr;
                 s.fistWeight = fw;
                 s.stopMouth = sm;
@@ -459,8 +459,8 @@ namespace KaihenKit.FaceAnim
                 using (new EditorGUI.DisabledScope(n == 0))
                     if (GUILayout.Button(s.generated == null ? $"作成（表情 {n} 個）" : $"作り直す（表情 {n} 個）", GUILayout.Height(30)))
                         Build();
-                if (GUILayout.Button(new GUIContent("外す", "表情アニメーターをアバターから外します（作ったファイルは残ります）"), GUILayout.Width(50), GUILayout.Height(30)) &&
-                    EditorUtility.DisplayDialog("表情アニメーターを外す", "アバターから外しますか？（Undo で戻せます）", "外す", "やめる"))
+                if (GUILayout.Button(new GUIContent("外す", "表情メニューをアバターから外します（作ったファイルは残ります）"), GUILayout.Width(50), GUILayout.Height(30)) &&
+                    EditorUtility.DisplayDialog("表情メニューを外す", "アバターから外しますか？（Undo で戻せます）", "外す", "やめる"))
                 {
                     StopPreview();
                     Undo.DestroyObjectImmediate(s.gameObject);
@@ -476,7 +476,7 @@ namespace KaihenKit.FaceAnim
             StopPreview();
             FacePose.Stop(); // also previews from other windows, so the plain face is read
             var s = _setup;
-            Undo.SetCurrentGroupName("表情アニメーター作成");
+            Undo.SetCurrentGroupName("表情メニュー作成作成");
             int group = Undo.GetCurrentGroup();
             try
             {
@@ -519,7 +519,7 @@ namespace KaihenKit.FaceAnim
                     }
             for (int i = 0; i < jobs.Count; i++)
             {
-                EditorUtility.DisplayProgressBar("表情アニメーター", "アイコンを撮影中: " + jobs[i].name, i / (float)jobs.Count);
+                EditorUtility.DisplayProgressBar("表情メニュー作成", "アイコンを撮影中: " + jobs[i].name, i / (float)jobs.Count);
                 var tex = FaceAnimBuilder.CaptureFace(_avatar, jobs[i].clip);
                 if (tex == null) continue;
                 var path = IconCapture.SaveOverwrite(tex, folder, jobs[i].name);
@@ -536,8 +536,8 @@ namespace KaihenKit.FaceAnim
     {
         public override void OnInspectorGUI()
         {
-            EditorGUILayout.HelpBox("表情アニメーターの設定です。編集は専用の画面で行ってください。", MessageType.Info);
-            if (GUILayout.Button("表情アニメーターを開く")) FaceAnimWindow.Open();
+            EditorGUILayout.HelpBox("表情メニュー作成の設定です。編集は専用の画面で行ってください。", MessageType.Info);
+            if (GUILayout.Button("表情メニュー作成を開く")) FaceAnimWindow.Open();
         }
     }
 }

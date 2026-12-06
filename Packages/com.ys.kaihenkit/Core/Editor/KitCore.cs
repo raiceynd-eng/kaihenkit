@@ -248,18 +248,22 @@ namespace KaihenKit.Core
         struct ToolInfo
         {
             public string name, desc, menu;
+            public string group; // shown under this group's button (opens and closes)
         }
+
+        const string FaceGroup = "表情改変";
+        const string OpenKey = "KaihenKit.Home.Open.";
 
         static readonly ToolInfo[] Tools =
         {
             new ToolInfo { name = "アセットカタログ", desc = "入れた商品をサムネで探す・BOOTH連携・未導入・クレジット出力", menu = KitUtil.MenuRoot + "アセットカタログ" },
             new ToolInfo { name = "パーツ組み合わせ", desc = "衣装ごとに使うパーツだけ残して組み合わせる（A の上着＋B のスカートなど）。骨は追従する分だけ残す・元に戻せる", menu = KitUtil.MenuRoot + "パーツ組み合わせ" },
-            new ToolInfo { name = "衣装セットアップ", desc = "トグル・体型ラジアル・シェイプキー同期・貫通対策・コーデ・アイコン", menu = KitUtil.MenuRoot + "衣装セットアップ" },
+            new ToolInfo { name = "衣装メニュー作成", desc = "トグル・体型ラジアル・シェイプキー同期・貫通対策・コーデ・アイコン", menu = KitUtil.MenuRoot + "衣装メニュー作成" },
             new ToolInfo { name = "マテリアル", desc = "マテリアルのテクスチャを別のマテリアルへ差し替え（シェーダー違いもOK）、MatCap、設定の一括コピー", menu = KitUtil.MenuRoot + "マテリアル・テクスチャ" },
             new ToolInfo { name = "体型・位置調整", desc = "胸・脚の長さ・小顔などのスライダーやシーンのハンドルで体型を変える。プリセット、衣装にも反映、足を床に・視点を目に自動で合わせる", menu = KitUtil.MenuRoot + "体型・位置調整" },
-            new ToolInfo { name = "表情アニメーター", desc = "アニメを入れるだけでジェスチャー表情・メニューで表情選択・パターン切り替え・なめらかな遷移を作る（MAで非破壊）", menu = KitUtil.MenuRoot + "表情アニメーター" },
-            new ToolInfo { name = "フェイスビューアー", desc = "たくさんの表情アニメーションを顔のサムネで一覧。クリックで確認、ドラッグで欄へ入れる", menu = KitUtil.MenuRoot + "フェイスビューアー" },
-            new ToolInfo { name = "表情ワークベンチ", desc = "スライダーで表情を作って保存、強さ違い・左右反転、サムネ一覧", menu = KitUtil.MenuRoot + "表情ワークベンチ" },
+            new ToolInfo { name = "表情メニュー作成", desc = "アニメを入れるだけでジェスチャー表情・メニューで表情選択・パターン切り替え・なめらかな遷移を作る（MAで非破壊）", menu = KitUtil.MenuRoot + "表情改変/表情メニュー作成", group = FaceGroup },
+            new ToolInfo { name = "フェイスビューアー", desc = "たくさんの表情アニメーションを顔のサムネで一覧。クリックで確認、ドラッグで欄へ入れる", menu = KitUtil.MenuRoot + "表情改変/フェイスビューアー", group = FaceGroup },
+            new ToolInfo { name = "表情作成", desc = "スライダーで表情を作って保存、強さ違い・左右反転、サムネ一覧", menu = KitUtil.MenuRoot + "表情改変/表情作成", group = FaceGroup },
             new ToolInfo { name = "メニュープレビュー", desc = "ゲーム内メニューの完成形を確認、bit残量、いらない項目を非破壊で隠す・ギミックごと外す", menu = KitUtil.MenuRoot + "メニュープレビュー" },
             new ToolInfo { name = "負荷チェック", desc = "ランクの内訳、あと何を減らせば上がるか、外したらどうなるか", menu = KitUtil.MenuRoot + "負荷チェック" },
             new ToolInfo { name = "バウンズ・明るさ統一", desc = "消える・ちらつく・パーツごとに明るさが違う、を直す", menu = KitUtil.MenuRoot + "バウンズ・明るさ統一" },
@@ -301,11 +305,41 @@ namespace KaihenKit.Core
                 EditorGUILayout.HelpBox("新しい版 " + KitVersion.Latest + " があります。VCC（または ALCOM）の「Manage Project」で改変キットを更新してください。", MessageType.Info);
             GUILayout.Label("使いたいツールを押してください。Hierarchy の EO / 表示ボタンは常に有効です。", EditorStyles.wordWrappedMiniLabel);
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
+            var shownGroups = new HashSet<string>();
             foreach (var t in Tools)
             {
+                if (t.group == null)
+                {
+                    ToolRow(t, 0);
+                    continue;
+                }
+                if (!shownGroups.Add(t.group)) continue;
+                // Group: one button that opens to show its tools
+                var members = Tools.Where(x => x.group == t.group).ToList();
+                bool open = EditorPrefs.GetBool(OpenKey + t.group, false);
                 using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
                 {
-                    if (GUILayout.Button(t.name, GUILayout.Width(130), GUILayout.Height(32)))
+                    if (GUILayout.Button((open ? "▼ " : "▶ ") + t.group, GUILayout.Width(130), GUILayout.Height(32)))
+                    {
+                        open = !open;
+                        EditorPrefs.SetBool(OpenKey + t.group, open);
+                    }
+                    GUILayout.Label(open ? "使うツールを下から選んでください" : string.Join("・", members.Select(m => m.name).ToArray()) + "（押すと選べます）", EditorStyles.wordWrappedMiniLabel);
+                }
+                if (open)
+                    foreach (var m in members) ToolRow(m, 20);
+            }
+            EditorGUILayout.EndScrollView();
+        }
+
+        void ToolRow(ToolInfo t, float indent)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Space(indent);
+                using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
+                {
+                    if (GUILayout.Button(t.name, GUILayout.Width(130 - indent), GUILayout.Height(32)))
                     {
                         if (!EditorApplication.ExecuteMenuItem(t.menu))
                         {
@@ -315,7 +349,6 @@ namespace KaihenKit.Core
                     GUILayout.Label(t.desc, EditorStyles.wordWrappedMiniLabel);
                 }
             }
-            EditorGUILayout.EndScrollView();
         }
     }
 

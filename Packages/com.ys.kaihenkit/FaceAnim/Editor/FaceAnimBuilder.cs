@@ -1,4 +1,4 @@
-// 表情アニメーター：設定からアニメーターコントローラーと MA の部品を作る
+// 表情メニュー作成：設定からアニメーターコントローラーと MA の部品を作る
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
@@ -872,7 +872,7 @@ namespace KaihenKit.FaceAnim
             var root = s.gameObject;
 
             var merge = root.GetComponent<ModularAvatarMergeAnimator>() ?? Undo.AddComponent<ModularAvatarMergeAnimator>(root);
-            Undo.RecordObject(merge, "表情アニメーター");
+            Undo.RecordObject(merge, "表情メニュー作成");
             merge.animator = ctx.ctrl;
             merge.layerType = VRCAvatarDescriptor.AnimLayerType.FX;
             merge.pathMode = MergeAnimatorPathMode.Absolute;
@@ -882,7 +882,7 @@ namespace KaihenKit.FaceAnim
             EditorUtility.SetDirty(merge);
 
             var prm = root.GetComponent<ModularAvatarParameters>() ?? Undo.AddComponent<ModularAvatarParameters>(root);
-            Undo.RecordObject(prm, "表情アニメーター");
+            Undo.RecordObject(prm, "表情メニュー作成");
             prm.parameters = new List<ParameterConfig>();
             if (s.patterns.Count > 1)
                 prm.parameters.Add(new ParameterConfig
@@ -910,7 +910,7 @@ namespace KaihenKit.FaceAnim
             if (!needPatternMenu && !needFaceMenu && !s.priorityMenu) return;
 
             var top = new GameObject("Menu");
-            Undo.RegisterCreatedObjectUndo(top, "表情アニメーター");
+            Undo.RegisterCreatedObjectUndo(top, "表情メニュー作成");
             top.transform.SetParent(root.transform, false);
             top.AddComponent<ModularAvatarMenuInstaller>();
             var topItem = top.AddComponent<ModularAvatarMenuItem>();

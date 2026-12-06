@@ -1,4 +1,4 @@
-// 衣装セットアップの追加タブ：貫通対策・コーデ・メニューアイコン撮影
+// 衣装メニュー作成の追加タブ：貫通対策・コーデ・メニューアイコン撮影
 #if UNITY_EDITOR
 using System.Collections.Generic;
 using System.Linq;

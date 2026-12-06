@@ -59,8 +59,6 @@ namespace KaihenKit.MaterialTool
         string _menuName = "";
         bool _menuSaved = true;
         Vector2 _menuScroll;
-        string _menuWordsKey;
-        List<KeyValuePair<string, Dictionary<Material, Material>>> _menuWords = new List<KeyValuePair<string, Dictionary<Material, Material>>>();
         // Scene preview: the renderers' materials before the preview
         Dictionary<Renderer, Material[]> _menuBackup;
         MenuChoice _menuPreviewing;
@@ -190,34 +188,8 @@ namespace KaihenKit.MaterialTool
                 if (colorable < sel.Count)
                     GUILayout.Label(colorable == 0 ? "色を変えたコピーは lilToon・Poiyomi（ロックなし）だけです" : "色を変えたコピーは、lilToon・Poiyomi（ロックなし）の " + colorable + " 個だけ変わります", EditorStyles.wordWrappedMiniLabel);
 
-                // 色違いのマテリアルから
-                string key = string.Join(",", sel.Select(r => r.mat.GetInstanceID().ToString()).ToArray()) + (_varWide ? "+" : "");
-                if (key != _menuWordsKey)
-                {
-                    _menuWordsKey = key;
-                    _menuWords = VariantWords(sel);
-                }
-                if (_menuWords.Count > 0)
-                {
-                    GUILayout.Label("衣装の色違いから（数字は見つかった数 / 選んだ数）", EditorStyles.miniLabel);
-                    int col = 0;
-                    EditorGUILayout.BeginHorizontal();
-                    foreach (var w in _menuWords.Take(12))
-                    {
-                        if (col == 4) { EditorGUILayout.EndHorizontal(); EditorGUILayout.BeginHorizontal(); col = 0; }
-                        bool added = _menuChoices.Any(c => !c.color && c.name == w.Key);
-                        using (new EditorGUI.DisabledScope(added))
-                            if (GUILayout.Button("+ " + w.Key + "（" + w.Value.Count + "/" + sel.Count + "）", GUILayout.Height(22)))
-                                _menuChoices.Add(new MenuChoice { name = w.Key, mats = new Dictionary<Material, Material>(w.Value) });
-                        col++;
-                    }
-                    GUILayout.FlexibleSpace();
-                    EditorGUILayout.EndHorizontal();
-                }
-                else
-                {
-                    GUILayout.Label("近くのフォルダに色違いのマテリアルは見つかりませんでした（「👗 色違い」タブの「広く探す」も使えます）", EditorStyles.wordWrappedMiniLabel);
-                }
+                // 色違いのマテリアルから（「👗 色違い」タブと同じ探し方）
+                DrawMenuVariants(sel);
                 if (GUILayout.Button(new GUIContent("+ 空の選択肢（マテリアルを手で入れる）", "Project からマテリアルをドラッグして入れます"), GUILayout.Height(20)))
                     _menuChoices.Add(new MenuChoice { name = "選択肢" + (_menuChoices.Count + 1) });
             }
@@ -250,31 +222,95 @@ namespace KaihenKit.MaterialTool
             _menuChoices.Add(new MenuChoice { name = n, color = true, h = h, s = s, v = v });
         }
 
-        /// <summary>Color words found among the color variants next to the selected materials ("White" → each material's White version)</summary>
-        List<KeyValuePair<string, Dictionary<Material, Material>>> VariantWords(List<MatRow> rows)
+        /// <summary>Color variants of the first selected material, as thumbnails (same search as the variants tab). Click = add a choice</summary>
+        void DrawMenuVariants(List<MatRow> sel)
         {
-            var words = new Dictionary<string, Dictionary<Material, Material>>(StringComparer.OrdinalIgnoreCase);
-            var byFolder = new Dictionary<string, List<Material>>();
-            foreach (var row in rows)
+            var cur = sel[0];
+            if (_varFor != cur.mat)
             {
-                var origin = OriginOf(row.mat);
-                string folder = VariantFolder(origin, _varWide);
-                if (folder == null) continue;
-                if (!byFolder.TryGetValue(folder, out var cands)) byFolder[folder] = cands = MaterialsIn(folder);
-                string curDir = Parent(AssetDatabase.GetAssetPath(origin));
-                foreach (var cand in cands.OrderByDescending(m => VariantScore(origin, m, curDir)))
+                _alignPlan.Clear();
+                FindVariants(cur.mat);
+            }
+            GUILayout.Space(2);
+            GUILayout.Label("衣装の色違いから（「" + cur.mat.name + "」の近くを探します。押すと選択肢に足します）", EditorStyles.wordWrappedMiniLabel);
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                _varSearch = GUILayout.TextField(_varSearch, EditorStyles.toolbarSearchField);
+                bool w = GUILayout.Toggle(_varWide, new GUIContent("広く探す", "1 つ上のフォルダまで広げて探します（見つからないとき用）"), EditorStyles.toolbarButton, GUILayout.Width(60));
+                if (w != _varWide)
                 {
-                    if (cand == origin || cand == row.mat) continue;
-                    DiffWords(origin.name, cand.name, out var wa, out var wb);
-                    if (string.IsNullOrEmpty(wb) || wb.Length > 20) continue;
-                    // Most of the name must be shared, or it is another item, not a color of this one
-                    if (origin.name.Length - wa.Length < 3) continue;
-                    if (!words.TryGetValue(wb, out var map)) words[wb] = map = new Dictionary<Material, Material>();
-                    if (!map.ContainsKey(row.mat)) map[row.mat] = cand;
+                    _varWide = w;
+                    FindVariants(cur.mat);
+                    GUIUtility.ExitGUI();
+                }
+                _varThumb = GUILayout.HorizontalSlider(_varThumb, 48, 128, GUILayout.Width(50));
+            }
+            var list = string.IsNullOrEmpty(_varSearch) ? _varList : _varList.Where(m => KitUtil.Has(m.name, _varSearch)).ToList();
+            GUILayout.Label("探した場所: " + (_varFolder ?? "（不明）") + "　見つかった " + list.Count + " 個　似ている順", EditorStyles.wordWrappedMiniLabel);
+            if (list.Count == 0)
+            {
+                GUILayout.Label("色違いが見つかりませんでした。「広く探す」を押すか、「+ 空の選択肢」で Project から入れてください。", EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
+            float width = position.width - Mathf.Max(230, position.width * 0.4f) - 40;
+            int cols = Mathf.Max(1, Mathf.FloorToInt(width / (_varThumb + 6)));
+            var shown = list.Take(VariantMax).ToList();
+            for (int i = 0; i < shown.Count; i += cols)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    for (int j = i; j < Mathf.Min(shown.Count, i + cols); j++)
+                    {
+                        var m = shown[j];
+                        bool used = _menuChoices.Any(c => !c.color && c.mats.TryGetValue(cur.mat, out var x) && x == m);
+                        using (new EditorGUILayout.VerticalScope(GUILayout.Width(_varThumb)))
+                        {
+                            var tex = AssetPreview.GetAssetPreview(m) ?? AssetPreview.GetMiniThumbnail(m);
+                            var r = GUILayoutUtility.GetRect(_varThumb, _varThumb, GUILayout.Width(_varThumb), GUILayout.Height(_varThumb));
+                            if (GUI.Button(r, new GUIContent(tex, m.name + "\n" + AssetDatabase.GetAssetPath(m) + (used ? "\nもう選択肢に入っています" : "\n押すと選択肢に足します"))))
+                                AddVariantChoice(sel, m);
+                            if (used && Event.current.type == EventType.Repaint) Badge(new Rect(r.xMax - 24, r.y + 2, 22, 16), "済", CopyChip);
+                            GUILayout.Label(m.name, EditorStyles.miniLabel, GUILayout.Width(_varThumb));
+                        }
+                    }
+                    GUILayout.FlexibleSpace();
                 }
             }
-            return words.OrderByDescending(kv => kv.Value.Count).ThenBy(kv => kv.Key)
-                .Select(kv => new KeyValuePair<string, Dictionary<Material, Material>>(kv.Key, kv.Value)).ToList();
+        }
+
+        /// <summary>
+        /// Add a choice that puts this variant on the first selected material. The other selected materials get
+        /// the same color when one is found next to them (e.g. Top_Black → Top_White, so Skirt_Black → Skirt_White).
+        /// </summary>
+        void AddVariantChoice(List<MatRow> sel, Material to)
+        {
+            var cur = sel[0];
+            var origin = OriginOf(cur.mat);
+            DiffWords(origin.name, to.name, out var wa, out var wb);
+            string name = string.IsNullOrEmpty(wb) || wb.Length > 20 ? to.name : wb;
+            var mats = new Dictionary<Material, Material> { [cur.mat] = to };
+            if (!string.IsNullOrEmpty(wa) && !string.IsNullOrEmpty(wb))
+            {
+                var byFolder = new Dictionary<string, List<Material>>();
+                foreach (var row in sel.Skip(1))
+                {
+                    var o = OriginOf(row.mat);
+                    int idx = o.name.IndexOf(wa, StringComparison.OrdinalIgnoreCase);
+                    if (idx < 0) continue;
+                    string want = o.name.Substring(0, idx) + wb + o.name.Substring(idx + wa.Length);
+                    string folder = VariantFolder(o, _varWide);
+                    if (folder == null) continue;
+                    if (!byFolder.TryGetValue(folder, out var list)) byFolder[folder] = list = MaterialsIn(folder);
+                    var hit = list.FirstOrDefault(m => string.Equals(m.name, want, StringComparison.OrdinalIgnoreCase));
+                    if (hit != null) mats[row.mat] = hit;
+                }
+            }
+            // Same name already there: fill that choice instead of adding a second one
+            var same = _menuChoices.FirstOrDefault(c => !c.color && c.name == name);
+            if (same != null) foreach (var kv in mats) same.mats[kv.Key] = kv.Value;
+            else _menuChoices.Add(new MenuChoice { name = name, mats = mats });
+            ShowNotification(new GUIContent("「" + name + "」を足しました（" + mats.Count + " / " + sel.Count + " 個に色違いあり）"));
+            GUIUtility.ExitGUI();
         }
 
         string MenuMaterialFolder(string menuName) => MaterialFolder() + "/Menu/" + KitUtil.SafeFileName(menuName);

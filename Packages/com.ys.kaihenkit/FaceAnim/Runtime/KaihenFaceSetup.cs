@@ -4,9 +4,9 @@ using UnityEngine;
 
 namespace KaihenKit.FaceAnim
 {
-    /// <summary>表情アニメーターの設定（あとから開いて直せるように保存しておく）。アップロードには含まれない。</summary>
+    /// <summary>表情メニュー作成の設定（あとから開いて直せるように保存しておく）。アップロードには含まれない。</summary>
     [DisallowMultipleComponent]
-    [AddComponentMenu("改変キット/表情アニメーターの設定")]
+    [AddComponentMenu("改変キット/表情メニュー作成の設定")]
     public class KaihenFaceSetup : MonoBehaviour, VRC.SDKBase.IEditorOnly
     {
         [Serializable]

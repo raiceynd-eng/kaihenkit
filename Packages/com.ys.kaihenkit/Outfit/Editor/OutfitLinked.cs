@@ -1,4 +1,4 @@
-// 衣装セットアップ：パーツと別の場所にある Mesh Cutter・Shape Changer を、パーツのトグルと連動させる
+// 衣装メニュー作成：パーツと別の場所にある Mesh Cutter・Shape Changer を、パーツのトグルと連動させる
 #if UNITY_EDITOR
 using System.Collections.Generic;
 using System.Linq;

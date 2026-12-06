@@ -1,5 +1,5 @@
 // フェイスビューアー：たくさんある表情アニメーションを、アバターの顔のサムネで一覧する
-// クリックでシーンの顔に当てて確認、ドラッグで表情アニメーターなどの欄へ入れられる。
+// クリックでシーンの顔に当てて確認、ドラッグで表情メニュー作成などの欄へ入れられる。
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
@@ -34,7 +34,7 @@ namespace KaihenKit.Expression
         AnimationClip _sel, _previewing;
         string _facePath;
 
-        [MenuItem(KitUtil.MenuRoot + "フェイスビューアー", priority = 32)]
+        [MenuItem(KitUtil.MenuRoot + "表情改変/フェイスビューアー", priority = 32)]
         public static void Open()
         {
             var w = GetWindow<FaceViewerWindow>();
@@ -313,7 +313,7 @@ namespace KaihenKit.Expression
                     GUILayout.Label(_sel.name, EditorStyles.boldLabel);
                     GUILayout.FlexibleSpace();
                     if (GUILayout.Button("顔を戻す", EditorStyles.miniButton)) StopPreview();
-                    if (GUILayout.Button(new GUIContent("ワークベンチで直す", "この表情のシェイプキーを表情ワークベンチに読み込んで、調整・別名保存できます"), EditorStyles.miniButton))
+                    if (GUILayout.Button(new GUIContent("表情作成で直す", "この表情のシェイプキーを表情作成に読み込んで、調整・別名保存できます"), EditorStyles.miniButton))
                     {
                         var clip = _sel;
                         StopPreview();
