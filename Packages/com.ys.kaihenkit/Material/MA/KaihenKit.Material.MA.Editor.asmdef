@@ -1,0 +1,34 @@
+{
+    "name": "KaihenKit.Material.MA.Editor",
+    "rootNamespace": "",
+    "references": [
+        "KaihenKit.Core.Editor",
+        "KaihenKit.Material.Editor",
+        "nadena.dev.modular-avatar.core"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "KAIHEN_MA",
+        "KAIHEN_AVATARS"
+    ],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.modular-avatar",
+            "expression": "",
+            "define": "KAIHEN_MA"
+        },
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "",
+            "define": "KAIHEN_AVATARS"
+        }
+    ],
+    "noEngineReferences": false
+}

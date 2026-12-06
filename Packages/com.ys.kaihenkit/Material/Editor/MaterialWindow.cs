@@ -1,4 +1,4 @@
-// マテリアル：アバターのマテリアルを一覧して、テクスチャの差し替え・MatCap・色の変更・色違いへの着せ替え・設定の一括コピー・改変用コピーをする
+// マテリアル：アバターのマテリアルを一覧して、テクスチャ（MatCap も）の差し替え・色の変更・色違いへの着せ替え・ゲーム内で切り替えるメニュー・設定の一括コピー・改変用コピーをする
 // 「元のマテリアルを守る」がオンのときは、このアバター用のコピーを作ってから変える（ショップの元のマテリアルや、ほかのアバターは変わらない）
 #if UNITY_EDITOR
 using System;
@@ -12,13 +12,13 @@ namespace KaihenKit.MaterialTool
 {
     public partial class MaterialWindow : EditorWindow
     {
-        const int TabSwap = 0, TabMatcap = 1, TabColor = 2, TabVariant = 3, TabCopy = 4, TabList = 5;
+        const int TabSwap = 0, TabColor = 1, TabVariant = 2, TabMenu = 3, TabCopy = 4, TabList = 5;
         static readonly GUIContent[] TabNames =
         {
-            new GUIContent("🖼 テクスチャ", "テクスチャだけを別のマテリアルへ移す"),
-            new GUIContent("🎨 MatCap", "MatCap をサムネから選んで差し替える"),
+            new GUIContent("🖼 テクスチャ", "テクスチャを別のマテリアルから移す・MatCap をサムネから選ぶ"),
             new GUIContent("🌈 色を変える", "色合い・鮮やかさ・明るさをスライダーで変える"),
             new GUIContent("👗 色違い", "衣装に付いている色違いのマテリアルに着せ替える"),
+            new GUIContent("🎮 ゲーム内で切替", "ゲームの中でメニューから色を切り替えられるようにする"),
             new GUIContent("📋 設定コピー", "影・明るさ・輪郭線などの設定を、ほかのマテリアルへコピーする"),
             new GUIContent("🗂 コピー管理", "改変用コピーを作る・元のマテリアルに戻す"),
         };
@@ -36,6 +36,7 @@ namespace KaihenKit.MaterialTool
 
         GameObject _avatar;
         int _tab;
+        bool _texMatcap; // texture tab: false = move textures from a material, true = pick a MatCap
         List<MatRow> _mats = new List<MatRow>();
         string _filter = "";
         GameObject _outfit; // null = every outfit
@@ -74,12 +75,14 @@ namespace KaihenKit.MaterialTool
         void OnDisable()
         {
             Undo.undoRedoPerformed -= OnUndoRedo;
+            EndMenuPreview();
         }
 
         /// <summary>Undo may put the original materials back on the renderers: rescan, keeping the selection (also on the originals)</summary>
         void OnUndoRedo()
         {
             if (_avatar == null) return;
+            EndMenuPreview(false);
             var keep = _mats.Where(m => m.on && m.mat != null).Select(m => m.mat).ToList();
             keep.AddRange(keep.Select(SourceOf).Where(m => m != null).ToList());
             ScanKeeping(keep);
@@ -357,7 +360,12 @@ namespace KaihenKit.MaterialTool
                 if (GUILayout.Button("再読込", GUILayout.Width(52))) Scan();
             }
             DrawProtectBar();
-            _tab = GUILayout.Toolbar(_tab, TabNames, GUILayout.Height(24));
+            int newTab = GUILayout.Toolbar(_tab, TabNames, GUILayout.Height(24));
+            if (newTab != _tab)
+            {
+                if (_tab == TabMenu) EndMenuPreview();
+                _tab = newTab;
+            }
             if (_avatar == null) { EditorGUILayout.HelpBox("アバターを指定してください。", MessageType.Info); return; }
 
             float leftW = Mathf.Max(230, position.width * 0.4f);
@@ -369,10 +377,10 @@ namespace KaihenKit.MaterialTool
                 {
                     switch (_tab)
                     {
-                        case TabSwap: DrawTextureSwap(); break;
-                        case TabMatcap: DrawMatcap(); break;
+                        case TabSwap: DrawTextureTab(); break;
                         case TabColor: DrawColor(); break;
                         case TabVariant: DrawVariants(); break;
+                        case TabMenu: DrawMenu(); break;
                         case TabCopy: DrawCopy(); break;
                         default: DrawDuplicate(); break;
                     }
@@ -433,7 +441,8 @@ namespace KaihenKit.MaterialTool
             foreach (var m in shown)
             {
                 var r = EditorGUILayout.BeginHorizontal(GUILayout.Height(34));
-                bool isSrc = _tab == TabSwap && _swapSrc != null && m.mat == _swapSrc;
+                bool swapMode = _tab == TabSwap && !_texMatcap;
+                bool isSrc = swapMode && _swapSrc != null && m.mat == _swapSrc;
                 if (isSrc) EditorGUI.DrawRect(r, new Color(SrcColor.r, SrcColor.g, SrcColor.b, 0.22f));
                 else if (m.on) EditorGUI.DrawRect(r, new Color(0.3f, 0.6f, 1f, 0.2f));
                 else if (i % 2 == 0) EditorGUI.DrawRect(r, new Color(0, 0, 0, 0.06f));
@@ -452,7 +461,7 @@ namespace KaihenKit.MaterialTool
                 {
                     // 右端の札：テクスチャ差し替えの「元」「先」、その左にコピー・ロック中
                     float x = r.xMax - 2;
-                    if (_tab == TabSwap && (isSrc || m.on))
+                    if (swapMode && (isSrc || m.on))
                     {
                         x -= 22;
                         Badge(new Rect(x, r.y + 9, 22, 16), isSrc ? "元" : "先", isSrc ? SrcColor : DstColor);
@@ -511,6 +520,7 @@ namespace KaihenKit.MaterialTool
                 LoadSwapSource(m.mat);
                 m.on = false;
                 _tab = TabSwap;
+                _texMatcap = false;
             });
             Add(menu, new GUIContent("設定コピーの「コピー元」にする"), false, () =>
             {
@@ -533,6 +543,21 @@ namespace KaihenKit.MaterialTool
             else
                 menu.AddDisabledItem(new GUIContent("元のマテリアルに戻す（改変用コピーではありません）"));
             menu.ShowAsContext();
+        }
+
+        /// <summary>Texture tab: move textures from another material, or pick a MatCap (a MatCap is just a texture)</summary>
+        void DrawTextureTab()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                bool a = GUILayout.Toggle(!_texMatcap, new GUIContent("① マテリアルから移す", "別のマテリアルに入っているテクスチャを、まとめて移します"), EditorStyles.miniButtonLeft, GUILayout.Height(22));
+                bool b = GUILayout.Toggle(_texMatcap, new GUIContent("✨ MatCap を選ぶ", "MatCap の画像をサムネから選んで入れます"), EditorStyles.miniButtonRight, GUILayout.Height(22));
+                if (a && _texMatcap) _texMatcap = false;
+                else if (b && !_texMatcap) _texMatcap = true;
+            }
+            GUILayout.Space(2);
+            if (_texMatcap) DrawMatcap();
+            else DrawTextureSwap();
         }
 
         // ───── MatCap ─────
