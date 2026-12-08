@@ -223,6 +223,53 @@ namespace KaihenKit.Catalog
             return n;
         }
 
+        // Outfits converted by other tools. Mochifitter writes each result to Assets/OutfitRetargetingSystem/Outputs/<run>/
+        static readonly string[] ConvertedRoots = { "Assets/OutfitRetargetingSystem/Outputs" };
+
+        /// <summary>True if the path is inside a converter's output folder</summary>
+        public static bool InConvertedRoot(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            foreach (var r in ConvertedRoots)
+                if (path.StartsWith(r + "/", StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        /// <summary>"finalized_20261208_173530_Black2" → "Black2（変換 12/08 17:35）"</summary>
+        public static string ConvertedName(string folder)
+        {
+            string name = Path.GetFileName(folder);
+            var m = System.Text.RegularExpressions.Regex.Match(name, @"^(?:[A-Za-z]+_)?\d{4}(\d{2})(\d{2})_(\d{2})(\d{2})\d{2}_(.+)$");
+            if (!m.Success) return name;
+            return m.Groups[5].Value + "（変換 " + m.Groups[1].Value + "/" + m.Groups[2].Value + " " + m.Groups[3].Value + ":" + m.Groups[4].Value + "）";
+        }
+
+        /// <summary>Register each converted outfit as its own outfit entry. Returns how many were added (saving is up to the caller)</summary>
+        public static int SyncConverted()
+        {
+            int n = 0;
+            foreach (var root in ConvertedRoots)
+            {
+                if (!AssetDatabase.IsValidFolder(root)) continue;
+                foreach (var sub in AssetDatabase.GetSubFolders(root))
+                {
+                    string guid = AssetDatabase.AssetPathToGUID(sub);
+                    if (string.IsNullOrEmpty(guid) || Find(guid) != null) continue;
+                    if (!AnyFile(sub, "*.prefab")) continue;
+                    var e = Register(sub, null, ConvertedName(sub));
+                    if (e == null) continue;
+                    e.manual = true; // its own entry: never merged into the tool's folder
+                    e.noMerge = true;
+                    e.category = Cats.Names[Cats.Outfit];
+                    e.catAuto = false;
+                    if (string.IsNullOrEmpty(e.shop)) e.shop = "もちふぃったー";
+                    if (string.IsNullOrEmpty(e.avatar)) e.avatar = Avatars.Detect(Path.GetFileName(sub));
+                    n++;
+                }
+            }
+            return n;
+        }
+
         public static CatalogData Data
         {
             get
@@ -660,7 +707,8 @@ namespace KaihenKit.Catalog
             string cf = Cats.FolderFor(Cats.IndexOf(en.category));
             if (cf == null) return false;
             string src = PathOf(en);
-            if (string.IsNullOrEmpty(src)) return false;
+            // Converted outfits stay where the converter put them
+            if (string.IsNullOrEmpty(src) || InConvertedRoot(src)) return false;
             string root = "Assets/" + cf;
             if (src == root || src.StartsWith(root + "/", StringComparison.Ordinal)) return false;
             if (Parent(src) == "Assets")
@@ -2255,6 +2303,32 @@ namespace KaihenKit.Catalog
         }
     }
 
+    /// <summary>When a converter (Mochifitter) writes a new outfit, add it to the catalog</summary>
+    internal class ConvertedOutfitWatcher : AssetPostprocessor
+    {
+        static bool _queued;
+
+        static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
+        {
+            if (_queued || !imported.Any(Catalog.InConvertedRoot)) return;
+            _queued = true;
+            EditorApplication.delayCall += () =>
+            {
+                _queued = false;
+                try
+                {
+                    if (Catalog.SyncConverted() == 0) return;
+                    Catalog.Save();
+                    AssetCatalogWindow.RepaintIfOpen();
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[アセットカタログ] 変換した衣装の登録に失敗: " + ex.Message);
+                }
+            };
+        }
+    }
+
     // ───────────────────────── インポート監視 & Projectウィンドウ表示 ─────────────────────────
     [InitializeOnLoad]
     internal static class ImportWatcher
@@ -2586,6 +2660,7 @@ namespace KaihenKit.Catalog
             _split = Mathf.Clamp(EditorPrefs.GetFloat(SplitKey, DefaultSplit), 0.12f, 0.88f);
             _history = EditorPrefs.GetString(HistoryKey, "")
                 .Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+            if (Catalog.SyncConverted() > 0) Catalog.Save();
         }
 
         void OnLostFocus()
@@ -4760,6 +4835,7 @@ namespace KaihenKit.Catalog
             {
                 EditorUtility.ClearProgressBar();
             }
+            n += Catalog.SyncConverted();
             Catalog.Save();
             ShowNotification(new GUIContent(n + " 個を登録しました"));
             Repaint();
