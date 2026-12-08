@@ -27,7 +27,7 @@ namespace KaihenKit.Outfit
             new[]
             {
                 new[] { "sock", "stocking", "tights", "knee", "ソックス", "タイツ", "ストッキング", "ニーハイ", "靴下", "legwear", "garter", "ガーター" },
-                new[] { "leg", "foot", "thigh", "calf", "knee", "toe", "足", "脚", "もも", "ふくらはぎ", "膝" }
+                new[] { "leg", "foot", "thigh", "calf", "knee", "ankle", "toe", "足", "脚", "もも", "ふくらはぎ", "膝" }
             },
             new[]
             {
@@ -37,7 +37,7 @@ namespace KaihenKit.Outfit
             new[]
             {
                 new[] { "top", "shirt", "jacket", "coat", "hoodie", "parka", "sweater", "knit", "blouse", "dress", "onepiece", "outer", "vest", "cardigan", "トップス", "シャツ", "ジャケット", "コート", "パーカー", "ニット", "ブラウス", "ワンピ", "ドレス", "アウター", "ベスト", "カーディガン" },
-                new[] { "chest", "breast", "bust", "body", "upper", "waist", "belly", "stomach", "arm", "shoulder", "胸", "腕", "肩", "お腹", "腹", "上半身", "腰" }
+                new[] { "chest", "breast", "bust", "body", "upperbody", "upper_body", "waist", "belly", "stomach", "arm", "shoulder", "neck", "waki", "spine", "elbow", "胸", "腕", "肩", "お腹", "腹", "上半身", "腰" }
             },
             new[]
             {
@@ -72,43 +72,31 @@ namespace KaihenKit.Outfit
             return n.Trim().Trim('=', '-', '*', '#', '~', '_', ' ').Length == 0;
         }
 
+        /// <summary>
+        /// Shrink / hide keys of the mesh. Keys under a separator such as "====== BODY SHRINK ======" count too,
+        /// even when their own names are plain (Neck_1, Knee, ...), until the next separator.
+        /// </summary>
         static List<string> ShapeNames(SkinnedMeshRenderer smr, bool all)
         {
             var list = new List<string>();
             if (smr == null || smr.sharedMesh == null) return list;
             var m = smr.sharedMesh;
+            bool inShrinkSection = false;
             for (int i = 0; i < m.blendShapeCount; i++)
             {
                 string n = m.GetBlendShapeName(i);
-                if (n.StartsWith("vrc.") || IsSeparator(n)) continue;
-                if (all || KitUtil.HasAny(n, ShrinkKeys)) list.Add(n);
+                if (IsSeparator(n)) { inShrinkSection = KitUtil.HasAny(n, ShrinkKeys); continue; }
+                if (n.StartsWith("vrc.")) continue;
+                if (all || inShrinkSection || KitUtil.HasAny(n, ShrinkKeys)) list.Add(n);
             }
             return list;
         }
 
-        /// <summary>
-        /// The avatar's own meshes that can hide or shrink under clothes: the body mesh, the face mesh, and meshes
-        /// placed right under the avatar (outfits are folders with an armature, so they are not picked up)
-        /// </summary>
+        /// <summary>Only the body mesh: this tab syncs the body's shrink keys with the outfit parts</summary>
         List<SkinnedMeshRenderer> GuardMeshes()
         {
             var list = new List<SkinnedMeshRenderer>();
-            void Add(SkinnedMeshRenderer m)
-            {
-                if (m == null || m.sharedMesh == null || list.Contains(m)) return;
-                if (outfitRoot != null && m.transform.IsChildOf(outfitRoot.transform) && outfitRoot.GetComponent<VRCAvatarDescriptor>() == null) return;
-                list.Add(m);
-            }
-            Add(body);
-            if (avatar != null)
-            {
-                Add(KitUtil.FindFaceMesh(avatar.gameObject));
-                foreach (Transform t in avatar.transform)
-                {
-                    var m = t.GetComponent<SkinnedMeshRenderer>();
-                    if (m != null && m.sharedMesh != null && ShapeNames(m, false).Count > 0) Add(m);
-                }
-            }
+            if (body != null && body.sharedMesh != null) list.Add(body);
             return list;
         }
 
@@ -193,7 +181,7 @@ namespace KaihenKit.Outfit
                     }
                 }
                 guardFilter = KitUtil.SearchBox(guardFilter);
-                GUILayout.Label("見ているメッシュ：" + string.Join("、", meshes.Select(m => m.name).ToArray()), EditorStyles.wordWrappedMiniLabel);
+                GUILayout.Label("体メッシュ：" + body.name + "（このメッシュの縮小キーを、衣装パーツに合わせて動かします）", EditorStyles.wordWrappedMiniLabel);
             }
 
             int i = 0;
@@ -239,8 +227,6 @@ namespace KaihenKit.Outfit
                 var missing = set.Where(k => m.sharedMesh.GetBlendShapeIndex(k) < 0).ToList();
                 var shown = keys.Concat(set.Where(k => !keys.Contains(k))).Where(k => set.Contains(k) || KitUtil.Search(guardFilter, k)).ToList();
                 if (shown.Count == 0) continue;
-                string role = m == body ? "（体）" : avatar != null && m == KitUtil.FindFaceMesh(avatar.gameObject) ? "（顔）" : "";
-                GUILayout.Label("■ " + m.name + role, EditorStyles.miniBoldLabel);
                 foreach (var k in shown)
                 {
                     bool on = set.Contains(k);
