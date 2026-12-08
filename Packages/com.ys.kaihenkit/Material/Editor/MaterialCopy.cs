@@ -45,7 +45,7 @@ namespace KaihenKit.MaterialTool
         readonly HashSet<string> _openGroups = new HashSet<string>();
         readonly Dictionary<string, int> _conflictChoice = new Dictionary<string, int>(); // material id + group → choice
         string _propFilter = "";
-        bool _diffOnly, _convert;
+        bool _diffOnly, _onOnly, _convert;
         Dictionary<string, int> _diff = new Dictionary<string, int>();
         string _diffKey;
         double _diffAt;
@@ -542,26 +542,43 @@ namespace KaihenKit.MaterialTool
             var targets = rows.Select(r => r.mat).ToList();
             if (Event.current.type == EventType.Layout) RefreshDiff(groups, targets);
 
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
-            {
-                _propFilter = KitUtil.SearchBox(_propFilter);
-                _diffOnly = GUILayout.Toggle(_diffOnly, new GUIContent("違う所だけ", "左で選んだマテリアルと値が違う項目だけを出します"), EditorStyles.toolbarButton, GUILayout.Width(64));
-                if (GUILayout.Button("全部閉じる", EditorStyles.toolbarButton, GUILayout.Width(60))) _openGroups.Clear();
-                if (GUILayout.Button("チェックを外す", EditorStyles.toolbarButton, GUILayout.Width(76))) _props.Clear();
-            }
-
-            _scrollR = EditorGUILayout.BeginScrollView(_scrollR);
-            int shown = 0, idx = 0;
+            // What is shown: search, "違う所だけ", "元で ON だけ"
+            bool filtering = !string.IsNullOrEmpty(_propFilter);
+            var visible = new List<(CopyGroup g, List<CopyProp> props)>();
             foreach (var g in groups)
             {
-                bool filtering = !string.IsNullOrEmpty(_propFilter);
+                if (_onOnly && (g.toggle == null || !IsOn(_source, g.toggle))) continue;
                 bool groupHit = filtering && KitUtil.Search(_propFilter, g.label);
                 var props = g.props.Where(p => (!filtering || groupHit || KitUtil.Search(_propFilter, p.label, p.name, p.sub ?? "")) && (!_diffOnly || DiffOf(p.name) > 0)).ToList();
                 if (props.Count == 0 && !(g.toggle != null && (groupHit || !filtering) && !_diffOnly)) continue;
-                shown++;
-                DrawGroup(g, props, targets, filtering, idx++);
+                visible.Add((g, props));
             }
-            if (shown == 0) GUILayout.Label(_diffOnly ? "違う所はありません（左でマテリアルをチェックしてください）" : "該当する項目がありません", EditorStyles.centeredGreyMiniLabel);
+            int visibleProps = visible.Sum(v => v.props.Count);
+
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                _propFilter = KitUtil.SearchBox(_propFilter);
+                _diffOnly = GUILayout.Toggle(_diffOnly, new GUIContent("違う所だけ", "左でチェックしたマテリアルと値が違う項目だけを出します"), EditorStyles.toolbarButton, GUILayout.Width(64));
+                _onOnly = GUILayout.Toggle(_onOnly, new GUIContent("元で ON だけ", "コピー元で ON になっている機能（影・Matcap など）だけを出します"), EditorStyles.toolbarButton, GUILayout.Width(72));
+                if (GUILayout.Button("全部閉じる", EditorStyles.toolbarButton, GUILayout.Width(60))) _openGroups.Clear();
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(visibleProps == 0))
+                    if (GUILayout.Button(new GUIContent("☑ 表示中を全部チェック（" + visibleProps + "）", "今の表示（検索・違う所だけ・元で ON だけ）で出ている項目を全部チェックします。閉じているまとまりの中も含みます"), EditorStyles.miniButtonLeft))
+                        foreach (var v in visible) foreach (var p in v.props) _props.Add(p.name);
+                using (new EditorGUI.DisabledScope(visibleProps == 0))
+                    if (GUILayout.Button(new GUIContent("☐ 表示中を外す", "今出ている項目のチェックを外します"), EditorStyles.miniButtonMid, GUILayout.Width(100)))
+                        foreach (var v in visible) foreach (var p in v.props) _props.Remove(p.name);
+                using (new EditorGUI.DisabledScope(_props.Count == 0))
+                    if (GUILayout.Button("全部外す（" + _props.Count + "）", EditorStyles.miniButtonRight, GUILayout.Width(90))) _props.Clear();
+            }
+
+            _scrollR = EditorGUILayout.BeginScrollView(_scrollR);
+            int idx = 0;
+            foreach (var v in visible) DrawGroup(v.g, v.props, targets, filtering, idx++);
+            if (visible.Count == 0)
+                GUILayout.Label(_diffOnly && targets.Count == 0 ? "違う所はありません（左でマテリアルをチェックしてください）" : "該当する項目がありません", EditorStyles.centeredGreyMiniLabel);
             EditorGUILayout.EndScrollView();
 
             DrawCopyFooter(groups, rows, targets);
