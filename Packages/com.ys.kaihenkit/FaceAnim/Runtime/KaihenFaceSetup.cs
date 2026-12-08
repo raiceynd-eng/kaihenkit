@@ -64,6 +64,36 @@ namespace KaihenKit.FaceAnim
             return 1f;
         }
 
+        /// <summary>Per-expression lip sync choice (overrides the automatic one)</summary>
+        [Serializable]
+        public class LipSetting
+        {
+            public AnimationClip clip;
+            public bool stop;             // true: この表情のあいだは口パクしない
+        }
+
+        /// <summary>The per-expression choice, or null when it is automatic</summary>
+        public bool? LipStop(AnimationClip clip)
+        {
+            if (clip == null || lipSettings == null) return null;
+            foreach (var l in lipSettings)
+                if (l != null && l.clip == clip) return l.stop;
+            return null;
+        }
+
+        /// <summary>Whether lip sync stops during this expression (automatic: only expressions that move the mouth)</summary>
+        public bool StopsMouth(AnimationClip clip, bool movesMouth) => LipStop(clip) ?? (stopMouth && movesMouth);
+
+        /// <summary>Some expression may stop lip sync (then the others must turn it back on)</summary>
+        public bool AnyLipStop()
+        {
+            if (stopMouth) return true;
+            if (lipSettings == null) return false;
+            foreach (var l in lipSettings)
+                if (l != null && l.clip != null && l.stop) return true;
+            return false;
+        }
+
         [Serializable]
         public class MenuFace
         {
@@ -86,6 +116,7 @@ namespace KaihenKit.FaceAnim
         public bool mmdOff = true;        // MMD ワールドでは、表情とまばたきのレイヤーを止める（ダンスの表情を優先）
         public List<BlinkLimit> blinkLimits = new List<BlinkLimit>();
         public bool stopMouth = true;     // 口を動かす表情では、口パク（リップシンク）を止める
+        public List<LipSetting> lipSettings = new List<LipSetting>(); // 表情ごとに口パクする / しないを決めた物
         public int writeDefaults;         // 0: 自動 1: ON 2: OFF
         public bool includeFxFaceKeys = true; // 元の FX の表情で動くシェイプキーも上書きする
         public string menuName = "表情";

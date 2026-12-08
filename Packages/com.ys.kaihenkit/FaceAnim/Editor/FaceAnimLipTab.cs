@@ -59,9 +59,6 @@ namespace KaihenKit.FaceAnim
             var s = _setup;
             var d = _avatar.GetComponent<VRCAvatarDescriptor>();
             GUILayout.Space(4);
-            EditorGUILayout.HelpBox("それぞれの表情で「あ・い・う・え・お」としゃべったときの顔です。\n" +
-                                    "口が裂けたり、歯や舌が突き抜けたりしていないかを、アップロード前に確認できます。\n" +
-                                    "サムネを押すと、シーンの顔でも確認できます（もう一度押すと元に戻ります）。", MessageType.None);
             if (d == null || d.lipSync != VRC_AvatarDescriptor.LipSyncStyle.VisemeBlendShape || d.VisemeSkinnedMesh == null ||
                 d.VisemeBlendShapes == null || d.VisemeBlendShapes.Length < 15)
             {
@@ -77,47 +74,81 @@ namespace KaihenKit.FaceAnim
                 EditorGUILayout.HelpBox("まだ表情が入っていません。「✋ ジェスチャー」や「📋 メニューで選ぶ表情」で入れてください。", MessageType.Info);
                 return;
             }
-            // 口を動かす表情は、口パクを止める設定ならしゃべっても口が変わらない
-            var stopped = s.stopMouth ? clips.Where(MouthMoved).ToList() : new List<AnimationClip>();
-            var talking = clips.Except(stopped).OrderByDescending(MouthMoved).ToList();
 
+            // ① 自動の決め方
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                GUILayout.Label("① 口パクを止める表情の決め方", EditorStyles.boldLabel);
+                EditorGUI.BeginChangeCheck();
+                bool sm = EditorGUILayout.ToggleLeft(new GUIContent("口の形を変える表情は、口パクを止める（自動）", "口の形を変える表情のときだけ、しゃべったときの口パクを止めて、口の形が崩れないようにします"), s.stopMouth);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(s, "口パク");
+                    s.stopMouth = sm;
+                    EditorUtility.SetDirty(s);
+                }
+                GUILayout.Label("下の一覧で、表情ごとに「口パクする」を付け外しすると、そちらが優先されます。", EditorStyles.wordWrappedMiniLabel);
+            }
+
+            var mouthFaces = clips.Where(MouthMoved).ToList();
+            var others = clips.Except(mouthFaces).ToList();
+
+            GUILayout.Space(4);
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label($"しゃべると口が動く表情（{talking.Count}）", EditorStyles.boldLabel);
+                GUILayout.Label("② 表情ごとに、口パクするかを決める", EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(s.lipSettings.Count == 0))
+                    if (GUILayout.Button(new GUIContent("全部自動に戻す", "表情ごとに決めた物を消して、①の決め方に戻します"), EditorStyles.miniButton, GUILayout.Width(96)))
+                    {
+                        Undo.RecordObject(s, "口パク");
+                        s.lipSettings.Clear();
+                        EditorUtility.SetDirty(s);
+                    }
                 if (GUILayout.Button(new GUIContent("撮り直す", "表情やシェイプキーを直したあとに押してください"), EditorStyles.miniButton, GUILayout.Width(70)))
                     ClearLipThumbs();
             }
-            if (!s.stopMouth)
-                GUILayout.Label("⚙ 設定の「口を動かす表情では口パクを止める」がオフなので、口の形を変える表情でも口パクします。崩れやすいので上に並べています。", EditorStyles.wordWrappedMiniLabel);
-            foreach (var c in talking) LipRow(c, uses[c], d);
+            EditorGUILayout.HelpBox("顔は、その表情で「あ・い・う・え・お」としゃべったときの顔です。口が裂けたり、歯や舌が突き抜けたりしていたら、「口パクする」を外してください。\n" +
+                                    "顔を押すと、シーンの顔でも確認できます（もう一度押すと元に戻ります）。", MessageType.None);
 
-            if (stopped.Count > 0)
-            {
-                GUILayout.Space(4);
-                _showMouthStopped = EditorGUILayout.Foldout(_showMouthStopped, $"口パクを止める表情（{stopped.Count}）　… 口の形を変える表情なので、しゃべっても口は動きません", true);
-                if (_showMouthStopped)
-                    foreach (var c in stopped)
-                        using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
-                        {
-                            GUILayout.Label(c.name, EditorStyles.boldLabel, GUILayout.Width(160));
-                            GUILayout.Label(string.Join("　", uses[c]), EditorStyles.miniLabel);
-                        }
-            }
+            GUILayout.Label($"口の形を変える表情（{mouthFaces.Count}）　… ここを確認するのがおすすめ", EditorStyles.miniBoldLabel);
+            if (mouthFaces.Count == 0) GUILayout.Label("　口のシェイプキーを動かす表情はありません", EditorStyles.miniLabel);
+            foreach (var c in mouthFaces) LipRow(s, c, uses[c], d);
+
+            GUILayout.Space(4);
+            _showMouthStopped = EditorGUILayout.Foldout(_showMouthStopped, $"そのほかの表情（{others.Count}）　… ふつうはそのままで大丈夫", true);
+            if (_showMouthStopped)
+                foreach (var c in others) LipRow(s, c, uses[c], d);
 
             PumpLipThumbs(d);
         }
 
-        void LipRow(AnimationClip clip, List<string> where, VRCAvatarDescriptor d)
+        void LipRow(KaihenFaceSetup s, AnimationClip clip, List<string> where, VRCAvatarDescriptor d)
         {
+            bool moves = MouthMoved(clip);
+            bool? ov = s.LipStop(clip);
+            bool talk = !s.StopsMouth(clip, moves);
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
+                    EditorGUI.BeginChangeCheck();
+                    bool nTalk = EditorGUILayout.ToggleLeft(new GUIContent("口パクする", "外すと、この表情のあいだはしゃべっても口が動きません（表情の口の形のまま）"), talk, GUILayout.Width(80));
+                    if (EditorGUI.EndChangeCheck()) SetLip(s, clip, !nTalk, moves);
                     GUILayout.Label(clip.name, EditorStyles.boldLabel);
-                    GUILayout.Label(string.Join("　", where), EditorStyles.miniLabel);
                     GUILayout.FlexibleSpace();
-                    if (MouthMoved(clip)) GUILayout.Label("口の形を変える表情", EditorStyles.miniLabel);
+                    if (ov.HasValue)
+                    {
+                        GUILayout.Label("手で設定", EditorStyles.miniLabel);
+                        if (GUILayout.Button(new GUIContent("↺", "自動に戻す"), EditorStyles.miniButton, GUILayout.Width(22))) SetLip(s, clip, null, moves);
+                    }
+                    else GUILayout.Label("自動", EditorStyles.miniLabel);
+                }
+                GUILayout.Label(string.Join("　", where), EditorStyles.miniLabel);
+                if (!talk)
+                {
+                    GUILayout.Label("この表情のあいだは口パクしません（しゃべっても口の形はそのまま）", EditorStyles.miniLabel);
+                    return;
                 }
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -154,6 +185,18 @@ namespace KaihenKit.FaceAnim
                     GUILayout.FlexibleSpace();
                 }
             }
+        }
+
+        /// <summary>stop: true / false = decided for this expression, null = automatic</summary>
+        void SetLip(KaihenFaceSetup s, AnimationClip clip, bool? stop, bool moves)
+        {
+            Undo.RecordObject(s, "口パク");
+            s.lipSettings.RemoveAll(x => x == null || x.clip == clip);
+            // Same as automatic: no need to remember it
+            if (stop.HasValue && stop.Value != (s.stopMouth && moves))
+                s.lipSettings.Add(new KaihenFaceSetup.LipSetting { clip = clip, stop = stop.Value });
+            EditorUtility.SetDirty(s);
+            if (_previewing == clip && _previewLip >= 0) StopPreview();
         }
 
         void PreviewLip(AnimationClip clip, int vowel, VRCAvatarDescriptor d)

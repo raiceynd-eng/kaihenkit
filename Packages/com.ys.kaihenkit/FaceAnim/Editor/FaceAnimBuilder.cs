@@ -623,7 +623,7 @@ namespace KaihenKit.FaceAnim
 
             var states = new Dictionary<string, AnimatorState>();
             int col = 0;
-            AnimatorState StateFor(string key, string label, Func<Motion> motion, bool isIdle, int row)
+            AnimatorState StateFor(string key, string label, Func<Motion> motion, bool isIdle, int row, AnimationClip src)
             {
                 if (states.TryGetValue(key, out var st)) return st;
                 st = sm.AddState(label, new Vector3(300 + 250 * (col / 12), 60 * (col % 12), 0));
@@ -631,7 +631,8 @@ namespace KaihenKit.FaceAnim
                 st.motion = motion();
                 st.writeDefaultValues = ctx.wd;
                 bool stopEyes = s.blinkMode == 1;
-                if (stopEyes || s.stopMouth)
+                bool lipCtl = s.AnyLipStop();
+                if (stopEyes || lipCtl)
                 {
                     // 目を動かす表情だけまばたきを止め、口を動かす表情だけ口パクを止める（待機に戻ったら両方とも元どおり）
                     var (eyes, mouth) = isIdle ? (false, false) : MovesFace(ctx, st.motion);
@@ -640,7 +641,9 @@ namespace KaihenKit.FaceAnim
                     const VRC_AnimatorTrackingControl.TrackingType Anim = VRC_AnimatorTrackingControl.TrackingType.Animation;
                     const VRC_AnimatorTrackingControl.TrackingType Keep = VRC_AnimatorTrackingControl.TrackingType.NoChange;
                     tc.trackingEyes = !stopEyes ? Keep : eyes ? Anim : Track;
-                    tc.trackingMouth = !s.stopMouth ? Keep : mouth ? Anim : Track;
+                    // 口パク：表情ごとに決めた物を優先。決めていなければ、口を動かす表情だけ止める
+                    bool stopLip = isIdle ? (s.LipStop(src) ?? false) : s.StopsMouth(src, mouth);
+                    tc.trackingMouth = !lipCtl ? Keep : stopLip ? Anim : Track;
                 }
                 states[key] = st;
                 return st;
@@ -658,7 +661,7 @@ namespace KaihenKit.FaceAnim
             }
 
             // 最初の状態（何もしていないとき）
-            var entry = StateFor("default", "Default", () => Filled(ctx, s.patterns.Count > 0 ? s.patterns[0].idle : null), true, 0);
+            var entry = StateFor("default", "Default", () => Filled(ctx, s.patterns.Count > 0 ? s.patterns[0].idle : null), true, 0, s.patterns.Count > 0 ? s.patterns[0].idle : null);
             sm.defaultState = entry;
 
             // メニューで選んだ表情（いちばん優先）
@@ -666,7 +669,7 @@ namespace KaihenKit.FaceAnim
             {
                 var mf = s.menuFaces[k];
                 if (mf.clip == null) continue;
-                var st = StateFor("menu:" + k, "Menu " + (k + 1) + " " + mf.name, () => Filled(ctx, mf.clip), false, k);
+                var st = StateFor("menu:" + k, "Menu " + (k + 1) + " " + mf.name, () => Filled(ctx, mf.clip), false, k, mf.clip);
                 AnyTo(st, new[] { new Cond(SelectParam, AnimatorConditionMode.Equals, k + 1) });
             }
 
@@ -717,7 +720,7 @@ namespace KaihenKit.FaceAnim
                     // 同じ表情なら同じ状態を使う（左右を持ち替えても表情が切り替わらない）。Fist の握り具合は手ごとに分ける
                     string key = "p" + pi + ":" + clip.GetInstanceID() + (g == 1 && s.fistWeight ? ":fist" + hand : "");
                     string label = (multi ? pat.name + " " : "") + (hand == "GestureRight" ? "R " : "L ") + GestureShort[g] + " " + clip.name;
-                    return StateFor(key, label, () => MotionFor(hand, g, clip), false, g);
+                    return StateFor(key, label, () => MotionFor(hand, g, clip), false, g, clip);
                 }
 
                 var combos = pat.combos.Where(c => c.clip != null && c.left >= 1 && c.left <= 7 && c.right >= 1 && c.right <= 7).ToList();
@@ -728,7 +731,7 @@ namespace KaihenKit.FaceAnim
                 foreach (var c in combos)
                 {
                     var st = StateFor("p" + pi + ":combo:" + c.clip.GetInstanceID(), (multi ? pat.name + " " : "") + "LR " + GestureShort[c.left] + "+" + GestureShort[c.right] + " " + c.clip.name,
-                        () => Filled(ctx, c.clip), false, 0);
+                        () => Filled(ctx, c.clip), false, 0, c.clip);
                     AnyTo(st, baseConds.Concat(new[]
                     {
                         new Cond("GestureLeft", AnimatorConditionMode.Equals, c.left),
@@ -774,7 +777,7 @@ namespace KaihenKit.FaceAnim
                 }
 
                 // 4) どちらの手も表情なし → いつもの顔
-                var idle = pi == 0 ? entry : StateFor("p" + pi + ":idle", pat.name + " Idle", () => Filled(ctx, pat.idle), true, 0);
+                var idle = pi == 0 ? entry : StateFor("p" + pi + ":idle", pat.name + " Idle", () => Filled(ctx, pat.idle), true, 0, pat.idle);
                 foreach (var pv in pFall)
                     foreach (var sv in sFall)
                     {
@@ -916,16 +919,16 @@ namespace KaihenKit.FaceAnim
             var topItem = top.AddComponent<ModularAvatarMenuItem>();
             topItem.label = s.menuName;
             topItem.MenuSource = SubmenuSource.Children;
-            topItem.Control = new Ctl { name = s.menuName, type = Ctl.ControlType.SubMenu };
+            topItem.Control = new Ctl { name = s.menuName, type = Ctl.ControlType.SubMenu, icon = DefaultIcon("kk_face") };
 
-            GameObject Sub(Transform parent, string name)
+            GameObject Sub(Transform parent, string name, Texture2D icon)
             {
                 var g = new GameObject(name);
                 g.transform.SetParent(parent, false);
                 var mi = g.AddComponent<ModularAvatarMenuItem>();
                 mi.label = name;
                 mi.MenuSource = SubmenuSource.Children;
-                mi.Control = new Ctl { name = name, type = Ctl.ControlType.SubMenu };
+                mi.Control = new Ctl { name = name, type = Ctl.ControlType.SubMenu, icon = icon };
                 return g;
             }
 
@@ -955,22 +958,28 @@ namespace KaihenKit.FaceAnim
                 mi.isSynced = true;
                 mi.isSaved = true;
                 mi.isDefault = s.handPriority == 1;
-                mi.Control = new Ctl { name = "左手を優先", type = Ctl.ControlType.Toggle, value = 1, parameter = new Ctl.Parameter { name = LeftFirstParam } };
+                mi.Control = new Ctl { name = "左手を優先", type = Ctl.ControlType.Toggle, value = 1, icon = DefaultIcon("kk_hand"), parameter = new Ctl.Parameter { name = LeftFirstParam } };
             }
             if (needFaceMenu)
             {
-                var faces = (needPatternMenu || s.priorityMenu) ? Sub(top.transform, "表情を選ぶ").transform : top.transform;
+                var faces = (needPatternMenu || s.priorityMenu) ? Sub(top.transform, "表情を選ぶ", DefaultIcon("kk_faces")).transform : top.transform;
                 for (int k = 0; k < s.menuFaces.Count; k++)
                     if (s.menuFaces[k].clip != null)
                         Toggle(faces, string.IsNullOrEmpty(s.menuFaces[k].name) ? s.menuFaces[k].clip.name : s.menuFaces[k].name,
-                            SelectParam, k + 1, s.menuFaces[k].icon, false);
+                            SelectParam, k + 1, (s.menuFaces[k].icon != null ? s.menuFaces[k].icon : DefaultIcon("kk_face")), false);
             }
             if (needPatternMenu)
             {
-                var pats = (needFaceMenu || s.priorityMenu) ? Sub(top.transform, "パターン").transform : top.transform;
+                var pats = (needFaceMenu || s.priorityMenu) ? Sub(top.transform, "パターン", DefaultIcon("kk_pattern")).transform : top.transform;
                 for (int i = 0; i < s.patterns.Count; i++)
-                    Toggle(pats, s.patterns[i].name, PatternParam, i, s.patterns[i].icon, i == 0);
+                    Toggle(pats, s.patterns[i].name, PatternParam, i, (s.patterns[i].icon != null ? s.patterns[i].icon : DefaultIcon("kk_pattern")), i == 0);
             }
+        }
+
+        /// <summary>The kit's default menu icons (FaceAnim/Icons): kk_face, kk_faces, kk_pattern, kk_hand</summary>
+        public static Texture2D DefaultIcon(string name)
+        {
+            return AssetDatabase.LoadAssetAtPath<Texture2D>("Packages/com.ys.kaihenkit/FaceAnim/Icons/" + name + ".png");
         }
 
         // ───── 顔アイコン ─────
