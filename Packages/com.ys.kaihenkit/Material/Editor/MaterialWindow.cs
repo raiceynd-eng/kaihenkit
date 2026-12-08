@@ -147,7 +147,7 @@ namespace KaihenKit.MaterialTool
             IEnumerable<MatRow> list = _mats;
             if (_outfit != null) list = list.Where(m => m.outfits.Contains(_outfit));
             if (!string.IsNullOrEmpty(_filter))
-                list = list.Where(m => KitUtil.Has(m.mat.name, _filter) || m.users.Any(u => KitUtil.Has(u.name, _filter)) || KitUtil.Has(m.mat.shader.name, _filter));
+                list = list.Where(m => KitUtil.Search(_filter, m.mat.name, m.mat.shader.name, string.Join(" ", m.users.Where(u => u != null).Select(u => u.name).ToArray())));
             return list;
         }
 
@@ -417,7 +417,7 @@ namespace KaihenKit.MaterialTool
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                _filter = GUILayout.TextField(_filter, EditorStyles.toolbarSearchField);
+                _filter = KitUtil.SearchBox(_filter);
                 if (GUILayout.Button("全選択", EditorStyles.toolbarButton, GUILayout.Width(44))) foreach (var m in Filtered()) m.on = true;
                 if (GUILayout.Button("解除", EditorStyles.toolbarButton, GUILayout.Width(34))) foreach (var m in _mats) m.on = false;
             }
@@ -584,7 +584,7 @@ namespace KaihenKit.MaterialTool
             var sel = Selected();
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                _matcapSearch = GUILayout.TextField(_matcapSearch, EditorStyles.toolbarSearchField);
+                _matcapSearch = KitUtil.SearchBox(_matcapSearch);
                 _slot = GUILayout.Toolbar(_slot, new[] { "1つ目", "2つ目" }, EditorStyles.toolbarButton, GUILayout.Width(100));
                 if (GUILayout.Button("再検索", EditorStyles.toolbarButton, GUILayout.Width(44))) ScanMatcaps();
                 _thumb = GUILayout.HorizontalSlider(_thumb, 40, 120, GUILayout.Width(50));
@@ -613,7 +613,7 @@ namespace KaihenKit.MaterialTool
                 }
             }
 
-            var list = string.IsNullOrEmpty(_matcapSearch) ? _matcaps : _matcaps.Where(t => KitUtil.Has(t.name, _matcapSearch) || KitUtil.Has(AssetDatabase.GetAssetPath(t), _matcapSearch)).ToList();
+            var list = string.IsNullOrEmpty(_matcapSearch) ? _matcaps : _matcaps.Where(t => KitUtil.Search(_matcapSearch, t.name, AssetDatabase.GetAssetPath(t))).ToList();
             GUILayout.Label("プロジェクト内の MatCap " + list.Count + " 枚（名前かフォルダに matcap を含む画像）　押すと差し替わります", EditorStyles.miniLabel);
             _scrollR = EditorGUILayout.BeginScrollView(_scrollR);
             float w = position.width - Mathf.Max(230, position.width * 0.4f) - 30;
@@ -760,7 +760,7 @@ namespace KaihenKit.MaterialTool
 
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                _propFilter = GUILayout.TextField(_propFilter, EditorStyles.toolbarSearchField);
+                _propFilter = KitUtil.SearchBox(_propFilter);
                 _diffOnly = GUILayout.Toggle(_diffOnly, new GUIContent("違う所だけ", "左で選んだマテリアルと値が違う項目だけを出します"), EditorStyles.toolbarButton, GUILayout.Width(64));
                 if (GUILayout.Button("解除", EditorStyles.toolbarButton, GUILayout.Width(34))) _props.Clear();
             }
@@ -771,7 +771,7 @@ namespace KaihenKit.MaterialTool
                 if ((sh.GetPropertyFlags(i) & UnityEngine.Rendering.ShaderPropertyFlags.HideInInspector) != 0) continue;
                 string name = sh.GetPropertyName(i);
                 string desc = sh.GetPropertyDescription(i);
-                if (!string.IsNullOrEmpty(_propFilter) && !KitUtil.Has(name, _propFilter) && !KitUtil.Has(desc, _propFilter)) continue;
+                if (!string.IsNullOrEmpty(_propFilter) && !KitUtil.Search(_propFilter, name, desc)) continue;
                 var type = sh.GetPropertyType(i);
                 int differ = targets.Count(t => t.mat.HasProperty(name) && !SameValue(t.mat, _source, name, type));
                 if (_diffOnly && differ == 0) continue;

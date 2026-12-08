@@ -639,7 +639,7 @@ namespace KaihenKit.Catalog
             {
                 string s = _search;
                 rows = db.Items.Values
-                    .Where(it => Core.KitUtil.Has(it.name, s) || Core.KitUtil.Has(it.shop, s) || it.id == s)
+                    .Where(it => it.id == s || Core.KitUtil.Search(s, it.name, it.shop))
                     .Take(60)
                     .Select(it => new KeyValuePair<BlmItem, string>(it, ""));
             }

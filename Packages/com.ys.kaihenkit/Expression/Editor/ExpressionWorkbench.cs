@@ -183,7 +183,7 @@ namespace KaihenKit.Expression
             _group = GUILayout.Toolbar(_group, GroupNames, EditorStyles.toolbarButton);
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                _filter = GUILayout.TextField(_filter, EditorStyles.toolbarSearchField);
+                _filter = KitUtil.SearchBox(_filter);
                 _changedOnly = GUILayout.Toggle(_changedOnly, "変えた物だけ", EditorStyles.toolbarButton, GUILayout.Width(74));
                 _hideVrc = GUILayout.Toggle(_hideVrc, "vrc.を隠す", EditorStyles.toolbarButton, GUILayout.Width(64));
                 EditorGUI.BeginChangeCheck();
@@ -216,7 +216,7 @@ namespace KaihenKit.Expression
                 string name = mesh.GetBlendShapeName(i);
                 if (_hideVrc && name.StartsWith("vrc.")) continue;
                 if (_group < 4 && GroupOf(name) != _group) continue;
-                if (!string.IsNullOrEmpty(_filter) && !KitUtil.Has(name, _filter)) continue;
+                if (!string.IsNullOrEmpty(_filter) && !KitUtil.Search(_filter, name)) continue;
                 float w = _face.GetBlendShapeWeight(i);
                 bool changed = i < _base.Length && Mathf.Abs(w - _base[i]) > 0.01f;
                 if (_changedOnly && !changed) continue;

@@ -167,6 +167,53 @@ namespace KaihenKit.Core
             return !string.IsNullOrEmpty(text) && text.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        /// <summary>
+        /// Search box for editor windows. EditorGUILayout (not GUILayout) so Japanese IME input works.
+        /// </summary>
+        public static string SearchBox(string value, params GUILayoutOption[] options)
+        {
+            return EditorGUILayout.TextField(value ?? "", EditorStyles.toolbarSearchField, options);
+        }
+
+        /// <summary>
+        /// Text for loose search: full/half width and hiragana/katakana are treated the same, case ignored
+        /// （「るみな」「ﾙﾐﾅ」で「ルミナ」、「ＬＵＭＩＮＡ」で「lumina」が見つかる）
+        /// </summary>
+        public static string SearchNorm(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            try { s = s.Normalize(System.Text.NormalizationForm.FormKC); }
+            catch (Exception) { }
+            var sb = new System.Text.StringBuilder(s.Length);
+            foreach (char c0 in s)
+            {
+                char c = c0;
+                if (c >= '\u30A1' && c <= '\u30F6') c = (char)(c - 0x60); // katakana → hiragana
+                sb.Append(char.ToLowerInvariant(c));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Every word of the query (split by spaces, half or full width) is found in at least one of the fields.
+        /// Loose match: see SearchNorm.
+        /// </summary>
+        public static bool Search(string query, params string[] fields)
+        {
+            var words = SearchNorm(query).Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0) return true;
+            var norm = new string[fields.Length];
+            for (int i = 0; i < fields.Length; i++) norm[i] = SearchNorm(fields[i]);
+            foreach (var w in words)
+            {
+                bool hit = false;
+                foreach (var f in norm)
+                    if (f.IndexOf(w, StringComparison.Ordinal) >= 0) { hit = true; break; }
+                if (!hit) return false;
+            }
+            return true;
+        }
+
         public static bool HasAny(string text, IEnumerable<string> keys)
         {
             if (string.IsNullOrEmpty(text)) return false;

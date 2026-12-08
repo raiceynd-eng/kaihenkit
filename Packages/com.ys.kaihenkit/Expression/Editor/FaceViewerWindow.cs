@@ -119,7 +119,7 @@ namespace KaihenKit.Expression
         {
             var q = _clips.AsEnumerable();
             if (_faceOnly) q = q.Where(IsFace);
-            if (!string.IsNullOrEmpty(_search)) q = q.Where(c => KitUtil.Has(c.name, _search));
+            if (!string.IsNullOrEmpty(_search)) q = q.Where(c => KitUtil.Search(_search, c.name));
             return q;
         }
 
@@ -200,7 +200,7 @@ namespace KaihenKit.Expression
 
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                _search = GUILayout.TextField(_search, EditorStyles.toolbarSearchField);
+                _search = KitUtil.SearchBox(_search);
                 _faceOnly = GUILayout.Toggle(_faceOnly, new GUIContent("顔だけ", "顔のシェイプキーを動かすアニメーションだけ出します"), EditorStyles.toolbarButton, GUILayout.Width(44));
                 _size = GUILayout.HorizontalSlider(_size, 64f, 200f, GUILayout.Width(70));
                 if (GUILayout.Button(new GUIContent("撮り直し", "サムネを全部撮り直します"), EditorStyles.toolbarButton, GUILayout.Width(52))) ClearThumbs();

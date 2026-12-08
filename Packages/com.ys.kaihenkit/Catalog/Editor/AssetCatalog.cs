@@ -3343,7 +3343,7 @@ namespace KaihenKit.Catalog
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
                 _type = GUILayout.Toolbar(_type, _typeLabels, EditorStyles.toolbarButton);
-                _csearch = GUILayout.TextField(_csearch ?? "", EditorStyles.toolbarSearchField, GUILayout.Width(90));
+                _csearch = KaihenKit.Core.KitUtil.SearchBox(_csearch, GUILayout.Width(90));
                 _asize = GUILayout.HorizontalSlider(_asize, 40f, 128f, GUILayout.Width(50));
             }
 
@@ -3353,7 +3353,7 @@ namespace KaihenKit.Catalog
             if (!string.IsNullOrEmpty(_csearch))
             {
                 string s = _csearch;
-                items = items.Where(p => Has(Path.GetFileName(p), s)).ToList();
+                items = items.Where(p => KaihenKit.Core.KitUtil.Search(s, Path.GetFileName(p))).ToList();
             }
             if (items.Count == 0)
             {
@@ -3487,7 +3487,7 @@ namespace KaihenKit.Catalog
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                _search = GUILayout.TextField(_search ?? "", EditorStyles.toolbarSearchField);
+                _search = KaihenKit.Core.KitUtil.SearchBox(_search);
                 int f = EditorGUILayout.Popup(_filter, FilterNames, EditorStyles.toolbarPopup, GUILayout.Width(84));
                 if (f != _filter)
                 {
@@ -3542,8 +3542,7 @@ namespace KaihenKit.Catalog
             {
                 string s = _search;
                 q = q.Where(e => Groups.Members(e).Any(m =>
-                    Has(m.alias, s) || Has(m.avatar, s) || Has(m.package, s) || Has(m.shop, s) ||
-                    Has(m.boothTitle, s) || Has(Path.GetFileName(Catalog.PathOf(m)), s)));
+                    KaihenKit.Core.KitUtil.Search(s, m.alias, m.avatar, m.package, m.shop, m.boothTitle, Path.GetFileName(Catalog.PathOf(m)))));
             }
             if (_sort == 1)
                 q = q.OrderBy(e => e.alias ?? "", StringComparer.OrdinalIgnoreCase);
@@ -3791,7 +3790,7 @@ namespace KaihenKit.Catalog
 
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                _search = GUILayout.TextField(_search ?? "", EditorStyles.toolbarSearchField);
+                _search = KaihenKit.Core.KitUtil.SearchBox(_search);
 
                 // BOOTH のカテゴリで絞り込み（情報を取得済みの商品だけが対象）
                 if (ready)
@@ -3867,8 +3866,7 @@ namespace KaihenKit.Catalog
                 q = q.Where(id =>
                 {
                     var info = BlmMeta.GetInfo(id);
-                    return (info != null && (Has(info.name, s) || Has(info.tags, s) || Has(info.shop, s))) ||
-                           Has(Blm.DisplayOf(id), s);
+                    return KaihenKit.Core.KitUtil.Search(s, info != null ? info.name : null, info != null ? info.tags : null, info != null ? info.shop : null, Blm.DisplayOf(id));
                 });
             }
             _blmList = q.ToList();

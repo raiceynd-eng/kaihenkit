@@ -235,7 +235,7 @@ namespace KaihenKit.MaterialTool
             GUILayout.Label("衣装の色違いから（「" + cur.mat.name + "」の近くを探します。押すと選択肢に足します）", EditorStyles.wordWrappedMiniLabel);
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                _varSearch = GUILayout.TextField(_varSearch, EditorStyles.toolbarSearchField);
+                _varSearch = KitUtil.SearchBox(_varSearch);
                 bool w = GUILayout.Toggle(_varWide, new GUIContent("広く探す", "1 つ上のフォルダまで広げて探します（見つからないとき用）"), EditorStyles.toolbarButton, GUILayout.Width(60));
                 if (w != _varWide)
                 {
@@ -245,7 +245,7 @@ namespace KaihenKit.MaterialTool
                 }
                 _varThumb = GUILayout.HorizontalSlider(_varThumb, 48, 128, GUILayout.Width(50));
             }
-            var list = string.IsNullOrEmpty(_varSearch) ? _varList : _varList.Where(m => KitUtil.Has(m.name, _varSearch)).ToList();
+            var list = string.IsNullOrEmpty(_varSearch) ? _varList : _varList.Where(m => KitUtil.Search(_varSearch, m.name)).ToList();
             GUILayout.Label("探した場所: " + (_varFolder ?? "（不明）") + "　見つかった " + list.Count + " 個　似ている順", EditorStyles.wordWrappedMiniLabel);
             if (list.Count == 0)
             {
