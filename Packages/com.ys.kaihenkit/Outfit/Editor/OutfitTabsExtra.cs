@@ -58,174 +58,223 @@ namespace KaihenKit.Outfit
 
         static readonly string[] GuardModeLabels = { "シェイプキーを100にする（Set）", "隠れる部分のメッシュを消す（Delete・軽い）" };
 
-        readonly Dictionary<GameObject, HashSet<string>> guardPicks = new Dictionary<GameObject, HashSet<string>>();
         readonly Dictionary<GameObject, bool> guardOpen = new Dictionary<GameObject, bool>();
         bool guardShowAll;
         int guardMode;
         string guardFilter = "";
-        GameObject guardInitFor;
 
-        List<string> BodyShapeNames(bool all)
+        /// <summary>Separator names such as "====== BODY SHRINK ======" (not real keys)</summary>
+        static bool IsSeparator(string n)
+        {
+            if (string.IsNullOrEmpty(n)) return true;
+            foreach (var seq in new[] { "===", "---", "***", "###", "~~~", "___" })
+                if (n.Contains(seq)) return true;
+            return n.Trim().Trim('=', '-', '*', '#', '~', '_', ' ').Length == 0;
+        }
+
+        static List<string> ShapeNames(SkinnedMeshRenderer smr, bool all)
         {
             var list = new List<string>();
-            if (body == null || body.sharedMesh == null) return list;
-            var m = body.sharedMesh;
+            if (smr == null || smr.sharedMesh == null) return list;
+            var m = smr.sharedMesh;
             for (int i = 0; i < m.blendShapeCount; i++)
             {
                 string n = m.GetBlendShapeName(i);
-                if (n.StartsWith("vrc.")) continue;
+                if (n.StartsWith("vrc.") || IsSeparator(n)) continue;
                 if (all || KitUtil.HasAny(n, ShrinkKeys)) list.Add(n);
             }
             return list;
         }
 
-        HashSet<string> Suggest(GameObject part, List<string> shrinkShapes)
+        /// <summary>
+        /// The avatar's own meshes that can hide or shrink under clothes: the body mesh, the face mesh, and meshes
+        /// placed right under the avatar (outfits are folders with an armature, so they are not picked up)
+        /// </summary>
+        List<SkinnedMeshRenderer> GuardMeshes()
         {
-            var result = new HashSet<string>();
-            string text = part.name + " " + string.Join(" ", part.GetComponentsInChildren<Renderer>(true).Select(r => r.name).ToArray());
-            foreach (var row in PartMap)
+            var list = new List<SkinnedMeshRenderer>();
+            void Add(SkinnedMeshRenderer m)
             {
-                if (!KitUtil.HasAny(text, row[0])) continue;
-                foreach (var s in shrinkShapes)
-                    if (KitUtil.HasAny(s, row[1])) result.Add(s);
+                if (m == null || m.sharedMesh == null || list.Contains(m)) return;
+                if (outfitRoot != null && m.transform.IsChildOf(outfitRoot.transform) && outfitRoot.GetComponent<VRCAvatarDescriptor>() == null) return;
+                list.Add(m);
             }
-            return result;
+            Add(body);
+            if (avatar != null)
+            {
+                Add(KitUtil.FindFaceMesh(avatar.gameObject));
+                foreach (Transform t in avatar.transform)
+                {
+                    var m = t.GetComponent<SkinnedMeshRenderer>();
+                    if (m != null && m.sharedMesh != null && ShapeNames(m, false).Count > 0) Add(m);
+                }
+            }
+            return list;
         }
 
-        void InitGuardPicks()
-        {
-            guardPicks.Clear();
-            var shrink = BodyShapeNames(false);
-            foreach (var p in parts)
-            {
-                if (p.go == null) continue;
-                var existing = ExistingGuard(p.go);
-                guardPicks[p.go] = existing.Count > 0 ? existing : Suggest(p.go, shrink);
-            }
-            guardInitFor = outfitRoot;
-        }
-
-        HashSet<string> ExistingGuard(GameObject go)
+        /// <summary>Keys this part already sets on this mesh</summary>
+        static HashSet<string> GuardKeys(GameObject part, GameObject mesh)
         {
             var set = new HashSet<string>();
-            var sc = go.GetComponent<ModularAvatarShapeChanger>();
+            var sc = part.GetComponent<ModularAvatarShapeChanger>();
             if (sc == null || sc.Shapes == null) return set;
             foreach (var c in sc.Shapes)
-            {
-                var target = c.Object?.Get(sc);
-                if (target == null || body == null || target != body.gameObject) continue;
-                set.Add(c.ShapeName);
-            }
+                if (c != null && c.Object?.Get(sc) == mesh) set.Add(c.ShapeName);
             return set;
+        }
+
+        /// <summary>Turn one key on or off for this part right away (Undo)</summary>
+        void SetGuard(GameObject part, GameObject mesh, string key, bool on)
+        {
+            var sc = part.GetComponent<ModularAvatarShapeChanger>();
+            if (sc == null)
+            {
+                if (!on) return;
+                sc = Undo.AddComponent<ModularAvatarShapeChanger>(part);
+            }
+            Undo.RecordObject(sc, "貫通対策");
+            var list = sc.Shapes != null ? sc.Shapes.ToList() : new List<ChangedShape>();
+            list.RemoveAll(c => c == null || (c.Object?.Get(sc) == mesh && c.ShapeName == key));
+            if (on)
+            {
+                var r = new AvatarObjectReference();
+                r.Set(mesh);
+                list.Add(new ChangedShape { Object = r, ShapeName = key, ChangeType = guardMode == 1 ? ShapeChangeType.Delete : ShapeChangeType.Set, Value = 100f });
+            }
+            sc.Shapes = list;
+            EditorUtility.SetDirty(sc);
+            if (list.Count == 0) Undo.DestroyObjectImmediate(sc);
+        }
+
+        /// <summary>Recommended keys for a part, from its name (e.g. socks → leg and foot keys)</summary>
+        List<(GameObject mesh, string key)> Suggest(GameObject part, List<SkinnedMeshRenderer> meshes)
+        {
+            var result = new List<(GameObject, string)>();
+            string text = part.name + " " + string.Join(" ", part.GetComponentsInChildren<Renderer>(true).Select(r => r.name).ToArray());
+            foreach (var m in meshes)
+            {
+                var keys = ShapeNames(m, false);
+                foreach (var row in PartMap)
+                {
+                    if (!KitUtil.HasAny(text, row[0])) continue;
+                    foreach (var k in keys)
+                        if (KitUtil.HasAny(k, row[1]) && !result.Contains((m.gameObject, k))) result.Add((m.gameObject, k));
+                }
+            }
+            return result;
         }
 
         void DrawShapeGuardTab()
         {
             Section("衣装を着たとき、体の貫通を防ぐ",
-                "パーツが表示されているときだけ、体の「縮める・隠す」系のシェイプキーを効かせます（MA Shape Changer）。\n" +
-                "パーツ名から候補を自動で選びます（例: ソックス → 脚・足のキー）。トグルでパーツを消すと、体も元に戻ります。");
+                "パーツを開いて、そのパーツを着たときに効かせる体のシェイプキーにチェックを入れます。チェックしたらすぐ反映されます（Undo 可）。\n" +
+                "パーツが表示されているあいだだけ効きます（MA Shape Changer）。トグルでパーツを消すと、体も元に戻ります。");
 
             if (outfitRoot == null || body == null) { Need("衣装と体メッシュを指定してください。"); return; }
-            if (guardInitFor != outfitRoot || guardPicks.Count == 0) InitGuardPicks();
+            var meshes = GuardMeshes();
 
-            var shapes = BodyShapeNames(guardShowAll);
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
+                EditorGUI.BeginChangeCheck();
                 guardMode = EditorGUILayout.Popup("やり方", guardMode, GuardModeLabels);
+                if (EditorGUI.EndChangeCheck()) ApplyGuardMode(meshes);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    bool all = EditorGUILayout.ToggleLeft("縮小・非表示系以外のキーも出す", guardShowAll);
-                    if (all != guardShowAll) guardShowAll = all;
-                    if (GUILayout.Button("おすすめを選び直す", EditorStyles.miniButton, GUILayout.Width(110))) InitGuardPicks();
+                    guardShowAll = EditorGUILayout.ToggleLeft("縮小・非表示系以外のキーも出す", guardShowAll);
+                    if (GUILayout.Button(new GUIContent("全部におすすめを入れる", "パーツの名前から選んだおすすめのキーを、全部のパーツに入れます（今入っている物はそのまま）"), EditorStyles.miniButton, GUILayout.Width(130)))
+                    {
+                        Undo.SetCurrentGroupName("貫通対策");
+                        int n = 0;
+                        foreach (var p in parts.Where(p => p.go != null))
+                            foreach (var (m, k) in Suggest(p.go, meshes))
+                                if (!GuardKeys(p.go, m).Contains(k)) { SetGuard(p.go, m, k, true); n++; }
+                        status = n > 0 ? $"おすすめのキーを {n} 件入れました" : "入れるおすすめはありませんでした";
+                        statusType = MessageType.Info;
+                    }
                 }
-                guardFilter = EditorGUILayout.TextField("キーを絞り込み", guardFilter);
-                if (!guardShowAll && shapes.Count == 0)
-                    EditorGUILayout.HelpBox("体に「shrink / 縮 / hide / 消」などを含むシェイプキーが見つかりません。上のチェックで全部のキーから選べます。", MessageType.Info);
+                guardFilter = KitUtil.SearchBox(guardFilter);
+                GUILayout.Label("見ているメッシュ：" + string.Join("、", meshes.Select(m => m.name).ToArray()), EditorStyles.wordWrappedMiniLabel);
             }
 
-            var filtered = string.IsNullOrEmpty(guardFilter) ? shapes : shapes.Where(s => KitUtil.Has(s, guardFilter)).ToList();
             int i = 0;
             foreach (var p in parts)
             {
                 if (p.go == null) continue;
-                HashSet<string> set;
-                if (!guardPicks.TryGetValue(p.go, out set)) guardPicks[p.go] = set = new HashSet<string>();
-                bool open;
-                guardOpen.TryGetValue(p.go, out open);
+                guardOpen.TryGetValue(p.go, out bool open);
+                var sc = p.go.GetComponent<ModularAvatarShapeChanger>();
+                var current = sc != null && sc.Shapes != null ? sc.Shapes.Where(c => c != null).ToList() : new List<ChangedShape>();
                 var r = EditorGUILayout.BeginVertical(EditorStyles.helpBox);
                 if (i++ % 2 == 0) EditorGUI.DrawRect(r, new Color(0, 0, 0, 0.06f));
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     guardOpen[p.go] = EditorGUILayout.Foldout(open, p.go.name, true);
-                    GUILayout.Label(set.Count == 0 ? "なし" : string.Join(", ", set.Take(3).ToArray()) + (set.Count > 3 ? " …" : ""),
-                        EditorStyles.miniLabel, GUILayout.MaxWidth(220));
-                    bool has = p.go.GetComponent<ModularAvatarShapeChanger>() != null;
-                    if (has) GUILayout.Label("✓設定済", EditorStyles.miniLabel, GUILayout.Width(48));
+                    GUILayout.Label(current.Count == 0 ? "なし" : string.Join(", ", current.Select(c => c.ShapeName).Take(3).ToArray()) + (current.Count > 3 ? " …" : ""),
+                        EditorStyles.miniLabel, GUILayout.MaxWidth(260));
                     if (GUILayout.Button("選択", EditorStyles.miniButton, GUILayout.Width(36))) EditorGUIUtility.PingObject(p.go);
                 }
-                if (guardOpen[p.go])
-                {
-                    foreach (var s in filtered)
-                    {
-                        bool on = set.Contains(s);
-                        bool n = EditorGUILayout.ToggleLeft(s, on);
-                        if (n && !on) set.Add(s);
-                        if (!n && on) set.Remove(s);
-                    }
-                    if (filtered.Count == 0) GUILayout.Label("キーがありません", EditorStyles.centeredGreyMiniLabel);
-                }
+                if (guardOpen[p.go]) DrawGuardKeys(p.go, sc, meshes);
                 EditorGUILayout.EndVertical();
             }
 
             bool exists = outfitRoot.GetComponentsInChildren<ModularAvatarShapeChanger>(true).Length > 0;
             ExistingLine(exists, "貫通対策");
-            using (new EditorGUILayout.HorizontalScope())
+            using (new EditorGUI.DisabledScope(!exists))
+                if (DeleteButton()) Run("貫通対策削除", DeleteGuard);
+        }
+
+        void DrawGuardKeys(GameObject part, ModularAvatarShapeChanger sc, List<SkinnedMeshRenderer> meshes)
+        {
+            var suggest = Suggest(part, meshes);
+            if (suggest.Any(x => !GuardKeys(part, x.mesh).Contains(x.key)))
+                if (GUILayout.Button("おすすめを入れる（" + string.Join(", ", suggest.Select(x => x.key).Take(3).ToArray()) + (suggest.Count > 3 ? " …" : "") + "）", EditorStyles.miniButton))
+                {
+                    foreach (var (m, k) in suggest) if (!GuardKeys(part, m).Contains(k)) SetGuard(part, m, k, true);
+                    GUIUtility.ExitGUI();
+                }
+            foreach (var m in meshes)
             {
-                using (new EditorGUI.DisabledScope(!guardPicks.Values.Any(v => v.Count > 0)))
-                    if (BigButton(exists ? "貫通対策を更新" : "貫通対策を設定")) Run("貫通対策", GenerateGuard);
-                using (new EditorGUI.DisabledScope(!exists))
-                    if (DeleteButton()) Run("貫通対策削除", DeleteGuard);
+                var set = GuardKeys(part, m.gameObject);
+                var keys = ShapeNames(m, guardShowAll);
+                // Keys already set always show (also ones this mesh doesn't have), so they can be turned off
+                var missing = set.Where(k => m.sharedMesh.GetBlendShapeIndex(k) < 0).ToList();
+                var shown = keys.Concat(set.Where(k => !keys.Contains(k))).Where(k => set.Contains(k) || KitUtil.Search(guardFilter, k)).ToList();
+                if (shown.Count == 0) continue;
+                string role = m == body ? "（体）" : avatar != null && m == KitUtil.FindFaceMesh(avatar.gameObject) ? "（顔）" : "";
+                GUILayout.Label("■ " + m.name + role, EditorStyles.miniBoldLabel);
+                foreach (var k in shown)
+                {
+                    bool on = set.Contains(k);
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        GUILayout.Space(12);
+                        bool n = EditorGUILayout.ToggleLeft(k, on);
+                        if (n != on) { SetGuard(part, m.gameObject, k, n); GUIUtility.ExitGUI(); }
+                        if (missing.Contains(k)) GUILayout.Label("このメッシュに無いキー（効きません）", EditorStyles.miniLabel);
+                        else if (suggest.Contains((m.gameObject, k))) GUILayout.Label("おすすめ", EditorStyles.miniLabel, GUILayout.Width(50));
+                    }
+                }
+            }
+            // Settings for other objects (made by hand or by the shop): show so it is clear they exist
+            if (sc != null && sc.Shapes != null)
+            {
+                var others = sc.Shapes.Where(c => c != null && !meshes.Any(m => c.Object?.Get(sc) == m.gameObject)).ToList();
+                if (others.Count > 0)
+                    GUILayout.Label("ほかのメッシュへの設定（Inspector で変更）： " + string.Join(", ", others.Select(c => (c.Object?.Get(sc) != null ? c.Object.Get(sc).name : "?") + "/" + c.ShapeName).Take(4).ToArray()), EditorStyles.wordWrappedMiniLabel);
             }
         }
 
-        string GenerateGuard()
+        /// <summary>Changing Set / Delete updates every key this outfit sets on the avatar's meshes</summary>
+        void ApplyGuardMode(List<SkinnedMeshRenderer> meshes)
         {
-            var bodyRefObj = body.gameObject;
-            int count = 0, shapesTotal = 0;
-            foreach (var kv in guardPicks)
+            var type = guardMode == 1 ? ShapeChangeType.Delete : ShapeChangeType.Set;
+            foreach (var sc in outfitRoot.GetComponentsInChildren<ModularAvatarShapeChanger>(true))
             {
-                var go = kv.Key;
-                if (go == null) continue;
-                var sc = go.GetComponent<ModularAvatarShapeChanger>();
-                var keep = new List<ChangedShape>();
-                if (sc != null && sc.Shapes != null)
-                    keep.AddRange(sc.Shapes.Where(c => c.Object?.Get(sc) != bodyRefObj));
-
-                if (kv.Value.Count == 0)
-                {
-                    if (sc == null) continue;
-                    if (keep.Count == 0) { Undo.DestroyObjectImmediate(sc); continue; }
-                }
-                if (sc == null) sc = Undo.AddComponent<ModularAvatarShapeChanger>(go);
+                if (sc.Shapes == null) continue;
                 Undo.RecordObject(sc, "貫通対策");
-                foreach (var s in kv.Value.OrderBy(x => x))
-                {
-                    var r = new AvatarObjectReference();
-                    r.Set(bodyRefObj);
-                    keep.Add(new ChangedShape
-                    {
-                        Object = r,
-                        ShapeName = s,
-                        ChangeType = guardMode == 1 ? ShapeChangeType.Delete : ShapeChangeType.Set,
-                        Value = 100f
-                    });
-                    shapesTotal++;
-                }
-                sc.Shapes = keep;
+                foreach (var c in sc.Shapes)
+                    if (c != null && meshes.Any(m => c.Object?.Get(sc) == m.gameObject)) c.ChangeType = type;
                 EditorUtility.SetDirty(sc);
-                if (kv.Value.Count > 0) count++;
             }
-            return $"{count}個のパーツに貫通対策を設定しました（キー {shapesTotal}件）。シーンビューで見た目が変わっていれば成功です";
         }
 
         string DeleteGuard()
@@ -233,7 +282,6 @@ namespace KaihenKit.Outfit
             var list = outfitRoot.GetComponentsInChildren<ModularAvatarShapeChanger>(true);
             if (!EditorUtility.DisplayDialog("貫通対策", $"この衣装の Shape Changer を {list.Length}個 削除しますか？", "削除", "キャンセル")) return null;
             foreach (var sc in list) Undo.DestroyObjectImmediate(sc);
-            guardPicks.Clear();
             return $"Shape Changer を {list.Length}個 削除しました";
         }
 

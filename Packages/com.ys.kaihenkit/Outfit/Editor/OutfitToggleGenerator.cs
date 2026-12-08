@@ -394,12 +394,7 @@ namespace KaihenKit.Outfit
             body = null;
             if (avatar != null)
             {
-                if (avatar.VisemeSkinnedMesh != null) body = avatar.VisemeSkinnedMesh;
-                if (body == null)
-                {
-                    var t = avatar.transform.Find("Body");
-                    if (t != null) body = t.GetComponent<SkinnedMeshRenderer>();
-                }
+                body = KaihenKit.Core.KitUtil.FindBodyMesh(avatar.gameObject);
             }
             RefreshShapes();
         }

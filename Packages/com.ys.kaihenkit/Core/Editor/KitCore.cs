@@ -77,6 +77,19 @@ namespace KaihenKit.Core
                 .FirstOrDefault();
         }
 
+        /// <summary>
+        /// The body mesh (for clothes: shrink keys, shape sync). Recent avatars split the face and the body,
+        /// with the body in "Body_Secondary", so that name comes first; then the lip sync mesh, then "Body"
+        /// </summary>
+        public static SkinnedMeshRenderer FindBodyMesh(GameObject avatar)
+        {
+            if (avatar == null) return null;
+            foreach (Transform t in avatar.transform)
+                if (string.Equals(t.name, "Body_Secondary", StringComparison.OrdinalIgnoreCase) && t.GetComponent<SkinnedMeshRenderer>() != null)
+                    return t.GetComponent<SkinnedMeshRenderer>();
+            return FindFaceMesh(avatar);
+        }
+
         public static string RelativePath(Transform t, Transform root)
         {
             return AnimationUtility.CalculateTransformPath(t, root);
