@@ -1,7 +1,7 @@
 {
   "name": "com.ys.kaihenkit",
   "displayName": "改変キット (KaihenKit)",
-  "version": "1.7.32",
+  "version": "1.7.33",
   "unity": "2022.3",
   "description": "VRChatアバター改変用ツール集：アセットカタログ（BOOTH Library Manager連携）、パーツ組み合わせ、衣装メニュー作成、表情メニュー作成（ジェスチャー・メニュー・パターン）、マテリアルのテクスチャ差し替え・MatCap、体型・位置調整、表情作成、メニュープレビュー（非破壊で隠す）、負荷チェック、バウンズ統一、Hierarchy表示切替。Tools > 改変キット > ホーム から使えます。",
   "author": {

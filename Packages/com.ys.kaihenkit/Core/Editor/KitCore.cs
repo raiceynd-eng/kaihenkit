@@ -324,7 +324,7 @@ namespace KaihenKit.Core
             new ToolInfo { name = "表情メニュー作成", desc = "アニメを入れるだけでジェスチャー表情・メニューで表情選択・パターン切り替え・なめらかな遷移を作る（MAで非破壊）", menu = KitUtil.MenuRoot + "表情改変/表情メニュー作成", group = FaceGroup },
             new ToolInfo { name = "フェイスビューアー", desc = "たくさんの表情アニメーションを顔のサムネで一覧。クリックで確認、ドラッグで欄へ入れる", menu = KitUtil.MenuRoot + "表情改変/フェイスビューアー", group = FaceGroup },
             new ToolInfo { name = "表情作成", desc = "スライダーで表情を作って保存、強さ違い・左右反転、サムネ一覧", menu = KitUtil.MenuRoot + "表情改変/表情作成", group = FaceGroup },
-            new ToolInfo { name = "MMD 対応", desc = "MMD ワールドのダンスで表情（あ・まばたき・笑い など）が動くようにする。キーが無くても似たキーから作る・キメラも OK", menu = KitUtil.MenuRoot + "表情改変/MMD 対応", group = FaceGroup },
+            new ToolInfo { name = "MMD 対応", desc = "MMD ワールドで表情が動かない原因を調べて、アップロード時に直す（表情 FX の上書き・口パク／まばたきのぶつかり・キメラの顔）", menu = KitUtil.MenuRoot + "表情改変/MMD 対応", group = FaceGroup },
             new ToolInfo { name = "メニュープレビュー", desc = "ゲーム内メニューの完成形を確認、bit残量、いらない項目を非破壊で隠す・ギミックごと外す", menu = KitUtil.MenuRoot + "メニュープレビュー" },
             new ToolInfo { name = "負荷チェック", desc = "ランクの内訳、あと何を減らせば上がるか、外したらどうなるか", menu = KitUtil.MenuRoot + "負荷チェック" },
             new ToolInfo { name = "バウンズ・明るさ統一", desc = "消える・ちらつく・パーツごとに明るさが違う、を直す", menu = KitUtil.MenuRoot + "バウンズ・明るさ統一" },

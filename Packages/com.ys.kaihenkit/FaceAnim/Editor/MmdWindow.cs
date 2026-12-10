@@ -1,5 +1,5 @@
-// MMD 対応：MMD ワールドで、ワールドのダンスに合わせて表情（あ・まばたき など）が動くようにする
-// 設定はアバターの中の「MMD 対応」に保存して、アップロード時に顔メッシュのコピーへキーを足す（元のメッシュは変えない）
+// MMD 対応：MMD ワールドで表情が動かない原因を調べて、アップロード時に直す
+// 設定はアバターの中の「MMD 対応」に保存する（シーンのアバターや元のファイルは変えない）
 #if UNITY_EDITOR
 using System.Collections.Generic;
 using System.Linq;
@@ -17,7 +17,6 @@ namespace KaihenKit.FaceAnim
         KaihenMmdSetup _setup;
         SkinnedMeshRenderer _face;
         string[] _keys = new string[0];
-        Vector2 _scroll;
 
         // preview: one avatar key shown on the scene face, put back when stopped
         string _previewMmd;
@@ -34,7 +33,7 @@ namespace KaihenKit.FaceAnim
         }
 
         void OnDisable() => StopPreview();
-        void OnHierarchyChange() { if (_avatar != null) Refresh(); Repaint(); }
+        void OnHierarchyChange() { if (_avatar != null) Refresh(); _report = null; Repaint(); }
 
         void SetAvatar(GameObject a)
         {
@@ -66,6 +65,7 @@ namespace KaihenKit.FaceAnim
             go.transform.SetParent(_avatar.transform, false);
             _setup = Undo.AddComponent<KaihenMmdSetup>(go);
             _setup.morphs = MmdMorphs.AutoRows(_face, _avatar);
+            _report = null;
             EditorUtility.SetDirty(_setup);
             return _setup;
         }
@@ -102,11 +102,17 @@ namespace KaihenKit.FaceAnim
             GUI.Label(r, new GUIContent(text, tip), _chip);
         }
 
+        MmdCheck.Report _report;
+        bool _showKeys;
+        Vector2 _outer;
+
+        void OnFocus() => _report = null;
+
         void OnGUI()
         {
             EditorGUI.BeginChangeCheck();
             var a = (GameObject)EditorGUILayout.ObjectField("アバター", _avatar, typeof(GameObject), true);
-            if (EditorGUI.EndChangeCheck()) SetAvatar(a);
+            if (EditorGUI.EndChangeCheck()) { SetAvatar(a); _report = null; }
             if (_avatar == null)
             {
                 EditorGUILayout.HelpBox("アバターを選んでください。", MessageType.Info);
@@ -117,57 +123,132 @@ namespace KaihenKit.FaceAnim
                 EditorGUILayout.HelpBox("顔のメッシュが見つかりません。アバターの Descriptor の「Lip Sync」に顔のメッシュを入れてください。", MessageType.Warning);
                 return;
             }
+            if (_report == null) _report = MmdCheck.Run(_avatar);
 
+            _outer = EditorGUILayout.BeginScrollView(_outer);
+            EditorGUILayout.HelpBox("MMD ワールドで表情が動かない原因を調べて、アップロードするときに直します（シーンのアバターや元のファイルは変えません）。", MessageType.None);
+            DrawCheck();
+            EditorGUILayout.Space(6);
             if (_setup == null)
             {
-                EditorGUILayout.HelpBox(
-                    "MMD ワールドで踊るとき、ワールドのダンスに合わせて表情（口の「あ」・まばたき・笑い など）が動くようにします。\n\n" +
-                    "・MMD 用のキーが無いアバターでも、似たキー（口の形・目閉じ など）から自動で作ります\n" +
-                    "・アップロードするときにだけ、顔メッシュのコピーへ足します（元のメッシュは変えません）\n" +
-                    "・顔のメッシュがアバター直下の「Body」でなくても（キメラなど）、アップロード時に合わせます\n" +
-                    "・表情メニューなど、顔を動かす FX は MMD ワールドの中だけ止めて、ワールドの表情を優先します", MessageType.Info);
-                if (GUILayout.Button("MMD 対応にする（自動で当てはめ）", GUILayout.Height(30))) EnsureSetup();
-                return;
+                if (GUILayout.Button("MMD で表情が動くように直す（アップロード時）", GUILayout.Height(30))) EnsureSetup();
             }
-
-            DrawStatus();
-            EditorGUILayout.Space(4);
-            DrawRows();
-            EditorGUILayout.Space(4);
-            DrawOptions();
+            else
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label("✔ 直す設定が入っています（アバターの中の「" + RootName + "」）", EditorStyles.boldLabel);
+                    if (GUILayout.Button(new GUIContent("やめる", "アバターの中の「" + RootName + "」を消します（元に戻せます）"), GUILayout.Width(60)))
+                    {
+                        StopPreview();
+                        Undo.DestroyObjectImmediate(_setup.gameObject);
+                        _setup = null;
+                        GUIUtility.ExitGUI();
+                    }
+                }
+                EditorGUILayout.Space(4);
+                _showKeys = EditorGUILayout.Foldout(_showKeys, "足りない MMD のキーを作る（キーが無いアバター用・ふだんは不要）", true);
+                if (_showKeys)
+                {
+                    EditorGUI.BeginChangeCheck();
+                    bool add = EditorGUILayout.ToggleLeft("無いキーを、似たキーから作る", _setup.addMissing);
+                    if (EditorGUI.EndChangeCheck()) Set(() => _setup.addMissing = add);
+                    if (_setup.addMissing)
+                    {
+                        if (GUILayout.Button(new GUIContent("自動で当てはめ直す", "今の設定を捨てて、アバターのキーから選び直します")))
+                        {
+                            StopPreview();
+                            Set(() => _setup.morphs = MmdMorphs.AutoRows(_face, _avatar));
+                        }
+                        DrawRows();
+                    }
+                }
+            }
+            EditorGUILayout.EndScrollView();
         }
 
-        void DrawStatus()
+        void Set(System.Action change)
         {
-            var mesh = _face.sharedMesh;
-            int have = 0, make = 0, none = 0;
-            foreach (var m in _setup.morphs)
+            Undo.RecordObject(_setup, "MMD 対応");
+            change();
+            EditorUtility.SetDirty(_setup);
+        }
+
+        static GUIStyle _mark;
+        /// <summary>One check: a mark, what was found, and what is done about it</summary>
+        bool Item(bool ok, string title, string detail, string toggleLabel = null, bool toggle = false, System.Action<bool> setToggle = null)
+        {
+            if (_mark == null) _mark = new GUIStyle(EditorStyles.boldLabel) { fontSize = 14, alignment = TextAnchor.UpperCenter };
+            bool fixedBySetup = !ok && toggleLabel != null && _setup != null && toggle;
+            var col = ok ? new Color(0.3f, 0.7f, 0.35f) : fixedBySetup ? new Color(0.3f, 0.55f, 0.95f) : new Color(0.9f, 0.45f, 0.2f);
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
             {
-                if (mesh.GetBlendShapeIndex(m.mmd) >= 0) have++;
-                else if (!string.IsNullOrEmpty(m.source) && mesh.GetBlendShapeIndex(m.source) >= 0 && m.weight > 0f) make++;
-                else none++;
+                var old = GUI.contentColor;
+                GUI.contentColor = col;
+                GUILayout.Label(ok ? "✔" : fixedBySetup ? "➜" : "✖", _mark, GUILayout.Width(20));
+                GUI.contentColor = old;
+                using (new EditorGUILayout.VerticalScope())
+                {
+                    GUILayout.Label(title, EditorStyles.boldLabel);
+                    if (!string.IsNullOrEmpty(detail)) GUILayout.Label(detail, EditorStyles.wordWrappedMiniLabel);
+                    if (!ok && toggleLabel != null && _setup != null)
+                    {
+                        EditorGUI.BeginChangeCheck();
+                        bool v = EditorGUILayout.ToggleLeft(toggleLabel, toggle);
+                        if (EditorGUI.EndChangeCheck()) Set(() => setToggle(v));
+                    }
+                }
             }
-            string path = AnimationUtility.CalculateTransformPath(_face.transform, _avatar.transform);
-            bool atBody = path == "Body";
-            EditorGUILayout.HelpBox(
-                "顔メッシュ：" + path + (atBody ? "" : "（アップロード時に「Body」にします）") + "\n" +
-                "MMD のキー " + _setup.morphs.Count + " 個のうち　元からある " + have + "　／　作る " + make + "　／　無し " + none,
-                none > _setup.morphs.Count / 2 ? MessageType.Warning : MessageType.Info);
+            return ok;
+        }
+
+        void DrawCheck()
+        {
+            var r = _report;
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button(new GUIContent("自動で当てはめ直す", "今の設定を捨てて、アバターのキーから選び直します")))
+                GUILayout.Label("動かない原因のチェック", EditorStyles.boldLabel);
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("もう一度調べる", EditorStyles.miniButton, GUILayout.Width(90))) { Refresh(); _report = null; GUIUtility.ExitGUI(); }
+            }
+
+            bool atBody = r.facePath == "Body";
+            Item(atBody, atBody ? "顔のメッシュはアバター直下の「Body」" : "顔のメッシュが「Body」ではない（" + r.facePath + "）",
+                atBody ? null : "MMD ワールドは、アバター直下の「Body」という名前のメッシュの表情を動かします。キメラなどで顔が別の所にあると動きません。",
+                "アップロード時に、顔を「Body」にする", _setup != null && _setup.faceAsBody, v => _setup.faceAsBody = v);
+
+            Item(r.mmdKeys > 0, r.mmdKeys > 0 ? "MMD のキー " + r.mmdKeys + " 個（あ・まばたき など）" : "顔に MMD のキーが無い",
+                r.mmdKeys > 0 ? null : "下の「足りない MMD のキーを作る」で、似たキーから作れます。");
+
+            string layers = r.faceLayers.Count == 0 ? null : string.Join("\n", r.faceLayers.Take(8).Select(x => "・" + x)) + (r.faceLayers.Count > 8 ? "\n…ほか " + (r.faceLayers.Count - 8) + " 個" : "");
+            Item(r.faceLayers.Count == 0, r.faceLayers.Count == 0 ? "顔を動かす FX は無い" : "顔を動かす FX が " + r.faceLayers.Count + " 個（表情・まばたき など）",
+                r.faceLayers.Count == 0 ? null : "これが動いていると、ワールドの表情を上書きして止めてしまいます（いちばん多い原因）。\n" + layers,
+                "MMD ワールドの中だけ止める（ほかのワールドではいつも通り）", _setup != null && _setup.stopFaceLayers, v => _setup.stopFaceLayers = v);
+
+            Item(r.tracking.Count == 0, r.tracking.Count == 0 ? "口パク・まばたきは MMD のキーとぶつからない" : "口パク・まばたきが MMD のキーを使っている",
+                r.tracking.Count == 0 ? null : string.Join("、", r.tracking) + "\n口パクやまばたきが同じキーを動かすと、ワールドの口や目が上書きされます。",
+                "口パク・まばたき用にキーのコピーを作って分ける", _setup != null && _setup.splitTracking, v => _setup.splitTracking = v);
+
+            if (r.maOff != null)
+            {
+                Item(false, "Modular Avatar の「MMD ワールド対応」が OFF", "OFF だと、表情を MMD ワールドの中だけ止めることができません。");
+                if (GUILayout.Button("ON にする（" + r.maOff.name + "）"))
                 {
-                    StopPreview();
-                    Undo.RecordObject(_setup, "MMD 対応");
-                    _setup.morphs = MmdMorphs.AutoRows(_face, _avatar);
-                    EditorUtility.SetDirty(_setup);
+                    Undo.RecordObject(r.maOff, "MMD 対応");
+                    r.maOff.MMDWorldSupport = true;
+                    EditorUtility.SetDirty(r.maOff);
+                    _report = null;
                 }
-                if (GUILayout.Button(new GUIContent("MMD 対応をやめる", "アバターの中の「MMD 対応」を消します（元に戻せます）")))
+            }
+            if (r.aaoOff != null)
+            {
+                Item(false, "Avatar Optimizer の「MMD ワールドとの互換性」が OFF", "OFF だと、使っていないように見える MMD のキーが最適化で消えることがあります。");
+                if (GUILayout.Button("ON にする（" + r.aaoOff.name + "）"))
                 {
-                    StopPreview();
-                    Undo.DestroyObjectImmediate(_setup.gameObject);
-                    _setup = null;
-                    GUIUtility.ExitGUI();
+                    var so = new SerializedObject(r.aaoOff);
+                    so.FindProperty("mmdWorldCompatibility").boolValue = true;
+                    so.ApplyModifiedProperties();
+                    _report = null;
                 }
             }
         }
@@ -181,7 +262,6 @@ namespace KaihenKit.FaceAnim
 
             GUILayout.Label("MMD のキー → 元にするアバターのキー", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("「▶」でシーンの顔に出して確かめられます。強さは、動きが大きすぎるときに下げます。", EditorStyles.wordWrappedMiniLabel);
-            _scroll = EditorGUILayout.BeginScrollView(_scroll);
             string group = null;
             foreach (var m in _setup.morphs)
             {
@@ -229,25 +309,8 @@ namespace KaihenKit.FaceAnim
                     }
                 }
             }
-            EditorGUILayout.EndScrollView();
         }
 
-        void DrawOptions()
-        {
-            EditorGUI.BeginChangeCheck();
-            bool body = EditorGUILayout.ToggleLeft(new GUIContent("顔メッシュをアバター直下の「Body」にする（アップロード時だけ）",
-                "MMD ワールドは「Body」という名前のメッシュの表情を動かします。キメラなどで顔が別の名前のときに必要です"), _setup.faceAsBody);
-            bool stop = EditorGUILayout.ToggleLeft(new GUIContent("MMD ワールドでは、顔を動かす FX（表情メニューなど）を止める",
-                "止めないと、ジェスチャーの表情とワールドの表情がぶつかります"), _setup.stopFaceLayers);
-            if (EditorGUI.EndChangeCheck())
-            {
-                Undo.RecordObject(_setup, "MMD 対応");
-                _setup.faceAsBody = body;
-                _setup.stopFaceLayers = stop;
-                EditorUtility.SetDirty(_setup);
-            }
-            EditorGUILayout.HelpBox("ここでの設定はアップロード（と Play）のときにだけ反映されます。シーンのアバターや元のメッシュは変わりません。", MessageType.None);
-        }
     }
 }
 #endif
