@@ -212,10 +212,12 @@ namespace KaihenKit.FaceAnim
                 if (GUILayout.Button("もう一度調べる", EditorStyles.miniButton, GUILayout.Width(90))) { Refresh(); _report = null; GUIUtility.ExitGUI(); }
             }
 
-            bool atBody = r.facePath == "Body";
-            Item(atBody, atBody ? "顔のメッシュはアバター直下の「Body」" : "顔のメッシュが「Body」ではない（" + r.facePath + "）",
-                atBody ? null : "MMD ワールドは、アバター直下の「Body」という名前のメッシュの表情を動かします。キメラなどで顔が別の所にあると動きません。",
-                "アップロード時に、顔を「Body」にする", _setup != null && _setup.faceAsBody, v => _setup.faceAsBody = v);
+            int bodies = _avatar.transform.Cast<Transform>().Count(t => t.name == "Body" && !KitUtil.IsEditorOnly(t));
+            bool atBody = r.facePath == "Body" && bodies == 1;
+            Item(atBody, atBody ? "顔のメッシュはアバター直下の「Body」"
+                    : r.facePath == "Body" ? "アバター直下に「Body」が " + bodies + " 個ある" : "顔のメッシュが「Body」ではない（" + r.facePath + "）",
+                atBody ? null : "MMD ワールドは、アバター直下の「Body」という名前のメッシュの表情を動かします。顔が別の所にあったり、同じ名前が他にもあると動かないことがあります。",
+                "アップロード時に、顔だけを「Body」にする（ほかの Body は名前を変える）", _setup != null && _setup.faceAsBody, v => _setup.faceAsBody = v);
 
             Item(r.mmdKeys > 0, r.mmdKeys > 0 ? "MMD のキー " + r.mmdKeys + " 個（あ・まばたき など）" : "顔に MMD のキーが無い",
                 r.mmdKeys > 0 ? null : "下の「足りない MMD のキーを作る」で、似たキーから作れます。");

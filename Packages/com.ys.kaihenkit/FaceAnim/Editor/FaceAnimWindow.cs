@@ -112,6 +112,45 @@ namespace KaihenKit.FaceAnim
             return changed;
         }
 
+        /// <summary>
+        /// The descriptor's lip sync / eyelid mesh is EditorOnly (a chimera that hid the old face): it is gone after upload,
+        /// so lip sync and blink stop. Offer to point both at the face mesh that stays
+        /// </summary>
+        void DrawEditorOnlyFace()
+        {
+            var d = _avatar.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+            if (d == null) return;
+            var el = d.customEyeLookSettings;
+            bool vis = d.VisemeSkinnedMesh != null && KitUtil.IsEditorOnly(d.VisemeSkinnedMesh.transform);
+            bool lid = el.eyelidsSkinnedMesh != null && KitUtil.IsEditorOnly(el.eyelidsSkinnedMesh.transform);
+            if (!vis && !lid) return;
+            var face = KitUtil.FindFaceMesh(_avatar);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.HelpBox("Descriptor の" + (vis ? "口パク" : "") + (vis && lid ? "・" : "") + (lid ? "まぶた" : "") +
+                    "が、EditorOnly の（アップロードで消える）メッシュを使っています。このままだとゲームで口パク・まばたきが動きません。" +
+                    (face != null ? "\n→ 顔のメッシュ「" + AnimationUtility.CalculateTransformPath(face.transform, _avatar.transform) + "」に付け替えられます。" : ""), MessageType.Warning);
+                if (face != null && face.sharedMesh != null && GUILayout.Button("付け替える", GUILayout.Width(80), GUILayout.Height(38)))
+                {
+                    Undo.RecordObject(d, "顔のメッシュを付け替え");
+                    if (vis) d.VisemeSkinnedMesh = face;
+                    if (lid)
+                    {
+                        var old = el.eyelidsSkinnedMesh.sharedMesh;
+                        var arr = el.eyelidsBlendshapes != null ? (int[])el.eyelidsBlendshapes.Clone() : new int[0];
+                        for (int i = 0; i < arr.Length; i++)
+                            arr[i] = old != null && arr[i] >= 0 && arr[i] < old.blendShapeCount ? face.sharedMesh.GetBlendShapeIndex(old.GetBlendShapeName(arr[i])) : -1;
+                        el.eyelidsSkinnedMesh = face;
+                        el.eyelidsBlendshapes = arr;
+                        d.customEyeLookSettings = el;
+                    }
+                    EditorUtility.SetDirty(d);
+                    ClearBlinkThumbs();
+                    ClearLipThumbs();
+                }
+            }
+        }
+
         void OnGUI()
         {
             using (new EditorGUILayout.HorizontalScope())
@@ -125,6 +164,7 @@ namespace KaihenKit.FaceAnim
                 EditorGUILayout.HelpBox("アバターを選んでください。", MessageType.Info);
                 return;
             }
+            DrawEditorOnlyFace();
             if (_setup == null)
             {
                 EditorGUILayout.HelpBox(
@@ -420,7 +460,7 @@ namespace KaihenKit.FaceAnim
             var s = _setup;
             EditorGUI.BeginChangeCheck();
             float tr = EditorGUILayout.Slider(new GUIContent("表情の切り替わり（秒）", "0 だとパッと切り替わります。0.1〜0.2 くらいがなめらかです"), s.transition, 0f, 1f);
-            bool fw = EditorGUILayout.Toggle(new GUIContent("Fist は握り具合で強さを変える", "コントローラーのトリガーを握るほど、表情が強くなります"), s.fistWeight);
+            bool fw = EditorGUILayout.Toggle(new GUIContent("Fist は握り具合で強さを変える", "トリガーを握るほど表情が強くなり、半分くらいで全部出ます。OFF にすると、握った瞬間から全部出ます"), s.fistWeight);
             EditorGUILayout.LabelField("まばたき", "「😑 まばたき」タブで設定します", EditorStyles.miniLabel);
             bool mmd = EditorGUILayout.Toggle(new GUIContent("MMD ワールドでは止める", "MMD ワールドで踊るときは、表情とまばたきをダンス側に任せます（こちらの表情・まばたきが重ならないように）"), s.mmdOff);
             bool sm = EditorGUILayout.Toggle(new GUIContent("口を動かす表情では口パクを止める", "口の形を変える表情のときだけ、しゃべったときの口パクを止めて、口の形が崩れないようにします"), s.stopMouth);

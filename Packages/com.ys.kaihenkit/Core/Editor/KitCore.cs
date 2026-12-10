@@ -62,19 +62,63 @@ namespace KaihenKit.Core
         public static SkinnedMeshRenderer FindFaceMesh(GameObject avatar)
         {
             if (avatar == null) return null;
+            // EditorOnly meshes are removed at upload (a chimera keeps the other avatar's face that way), so they are skipped
             var desc = avatar.GetComponent("VRCAvatarDescriptor");
             if (desc != null)
             {
                 var so = new SerializedObject(desc);
                 var p = so.FindProperty("VisemeSkinnedMesh");
-                if (p != null && p.objectReferenceValue is SkinnedMeshRenderer smr) return smr;
+                if (p != null && p.objectReferenceValue is SkinnedMeshRenderer smr && !IsEditorOnly(smr.transform)) return smr;
             }
-            var body = avatar.transform.Find("Body");
-            if (body != null && body.GetComponent<SkinnedMeshRenderer>() != null) return body.GetComponent<SkinnedMeshRenderer>();
+            foreach (Transform t in avatar.transform)
+            {
+                if (t.name != "Body" || IsEditorOnly(t)) continue;
+                var b = t.GetComponent<SkinnedMeshRenderer>();
+                if (b != null && b.sharedMesh != null && b.sharedMesh.blendShapeCount > 0) return b;
+            }
             return avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-                .Where(s => s.sharedMesh != null)
+                .Where(s => s.sharedMesh != null && !IsEditorOnly(s.transform))
                 .OrderByDescending(s => s.sharedMesh.blendShapeCount)
                 .FirstOrDefault();
+        }
+
+        /// <summary>Whether the object or a parent is tagged EditorOnly (removed at upload)</summary>
+        public static bool IsEditorOnly(Transform t)
+        {
+            for (; t != null; t = t.parent)
+                if (t.CompareTag("EditorOnly")) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// The mesh an animation path points to. Several objects can share a path (a chimera that keeps the other avatar's
+        /// "Body" as EditorOnly and names the new face "Body" too); Unity uses the first, but EditorOnly ones are gone after
+        /// upload. So meshes not EditorOnly and with the shape key come first
+        /// </summary>
+        public static SkinnedMeshRenderer MeshAt(GameObject avatar, string path, string shape = null)
+        {
+            if (avatar == null) return null;
+            var cur = new List<Transform> { avatar.transform };
+            if (!string.IsNullOrEmpty(path))
+                foreach (var seg in path.Split('/'))
+                {
+                    var next = new List<Transform>();
+                    foreach (var c in cur)
+                        foreach (Transform ch in c)
+                            if (ch.name == seg) next.Add(ch);
+                    cur = next;
+                    if (cur.Count == 0) return null;
+                }
+            SkinnedMeshRenderer best = null;
+            int bestScore = -1;
+            foreach (var t in cur)
+            {
+                var r = t.GetComponent<SkinnedMeshRenderer>();
+                if (r == null) continue;
+                int score = (IsEditorOnly(t) ? 0 : 2) + (shape != null && r.sharedMesh != null && r.sharedMesh.GetBlendShapeIndex(shape) >= 0 ? 4 : 0);
+                if (score > bestScore) { best = r; bestScore = score; }
+            }
+            return best;
         }
 
         /// <summary>

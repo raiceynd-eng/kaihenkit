@@ -157,7 +157,7 @@ namespace KaihenKit.FaceAnim
             if (d != null)
             {
                 var el = d.customEyeLookSettings;
-                if (el.eyelidsSkinnedMesh != null && el.eyelidsSkinnedMesh.sharedMesh != null) return el.eyelidsSkinnedMesh;
+                if (el.eyelidsSkinnedMesh != null && el.eyelidsSkinnedMesh.sharedMesh != null && !KitUtil.IsEditorOnly(el.eyelidsSkinnedMesh.transform)) return el.eyelidsSkinnedMesh;
             }
             return KitUtil.FindFaceMesh(avatar);
         }
@@ -363,6 +363,9 @@ namespace KaihenKit.FaceAnim
             }
             return false;
         }
+
+        /// <summary>Trigger amount (GestureWeight) where a Fist expression reaches full strength</summary>
+        public const float FistFullAt = 0.5f;
 
         static AnimationClip ClipOf(Motion m)
         {
@@ -712,8 +715,9 @@ namespace KaihenKit.FaceAnim
                         hideFlags = HideFlags.HideInHierarchy,
                     };
                     AssetDatabase.AddObjectToAsset(bt, ctx.ctrl);
+                    // Full strength from about half the trigger: below that the plain face would show through for most of the press
                     bt.AddChild(Filled(ctx, pat.idle), 0f);
-                    bt.AddChild(filled, 1f);
+                    bt.AddChild(filled, FistFullAt);
                     return bt;
                 }
 

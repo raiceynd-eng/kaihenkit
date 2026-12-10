@@ -36,8 +36,7 @@ namespace KaihenKit.Core
         {
             value = 0f;
             if (avatar == null || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) return false;
-            var t = string.IsNullOrEmpty(b.path) ? avatar.transform : avatar.transform.Find(b.path);
-            var smr = t != null ? t.GetComponent<SkinnedMeshRenderer>() : null;
+            var smr = KitUtil.MeshAt(avatar, b.path, b.propertyName.Substring(11));
             if (smr == null || smr.sharedMesh == null) return false;
             int idx = smr.sharedMesh.GetBlendShapeIndex(b.propertyName.Substring(11));
             if (idx < 0) return false;
@@ -205,9 +204,8 @@ namespace KaihenKit.Core
         {
             if (avatar == null || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) return b;
             string shape = b.propertyName.Substring(11);
-            var t = string.IsNullOrEmpty(b.path) ? avatar.transform : avatar.transform.Find(b.path);
-            var smr = t != null ? t.GetComponent<SkinnedMeshRenderer>() : null;
-            if (smr != null && smr.sharedMesh != null && smr.sharedMesh.GetBlendShapeIndex(shape) >= 0) return b;
+            var smr = KitUtil.MeshAt(avatar, b.path, shape);
+            if (smr != null && smr.sharedMesh != null && smr.sharedMesh.GetBlendShapeIndex(shape) >= 0 && !KitUtil.IsEditorOnly(smr.transform)) return b;
             // The face mesh is looked up once a second at most (lists call this for every key of every clip)
             if (s_faceFor != avatar || EditorApplication.timeSinceStartup - s_faceAt > 1.0)
             {
@@ -239,8 +237,7 @@ namespace KaihenKit.Core
             {
                 if (src.type != typeof(SkinnedMeshRenderer) || !src.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
                 var b = Retarget(avatar, src);
-                var t = string.IsNullOrEmpty(b.path) ? avatar.transform : avatar.transform.Find(b.path);
-                var smr = t != null ? t.GetComponent<SkinnedMeshRenderer>() : null;
+                var smr = KitUtil.MeshAt(avatar, b.path, b.propertyName.Substring(11));
                 if (smr == null || smr.sharedMesh == null) continue;
                 int idx = smr.sharedMesh.GetBlendShapeIndex(b.propertyName.Substring(11));
                 if (idx < 0) continue;

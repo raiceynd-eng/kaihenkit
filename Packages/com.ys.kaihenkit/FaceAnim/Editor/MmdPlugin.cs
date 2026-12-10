@@ -93,11 +93,13 @@ namespace KaihenKit.FaceAnim
                             kv.Key.sharedMesh = kv.Value;
                         }
 
-                        if (st.faceAsBody && (face.transform.parent != root.transform || face.name != "Body"))
+                        // MMD worlds drive the first "Body" under the root: the face must be the only one
+                        bool others = root.transform.Cast<Transform>().Any(t => t != face.transform && t.name == "Body");
+                        if (st.faceAsBody && (face.transform.parent != root.transform || face.name != "Body" || others))
                         {
                             var rm = ctx.Extension<AnimatorServicesContext>().ObjectPathRemapper;
-                            var other = root.transform.Find("Body");
-                            if (other != null && other != face.transform) other.name = UniqueName(root.transform, "Body_KaihenKit");
+                            foreach (var other in root.transform.Cast<Transform>().Where(t => t != face.transform && t.name == "Body").ToList())
+                                other.name = UniqueName(root.transform, "Body_KaihenKit");
                             face.transform.SetParent(root.transform, true);
                             face.name = "Body";
                             rm.ClearCache();
