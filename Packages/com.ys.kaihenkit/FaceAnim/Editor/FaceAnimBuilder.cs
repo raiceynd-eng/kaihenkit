@@ -461,7 +461,10 @@ namespace KaihenKit.FaceAnim
             ctx.keys = set.ToList();
             ctx.defaults = new Dictionary<EditorCurveBinding, float>();
             foreach (var b in ctx.keys)
-                ctx.defaults[b] = AnimationUtility.GetFloatValue(avatar, b, out var v) ? v : 0f;
+                // Shape keys through FacePose: it skips EditorOnly meshes that share the path (a chimera keeping the old "Body"),
+                // which Unity's own lookup would pick and then report 0 for every key of the real face
+                ctx.defaults[b] = FacePose.OriginalValue(avatar, b, out var fv) ? fv
+                    : AnimationUtility.GetFloatValue(avatar, b, out var v) ? v : 0f;
 
             // まばたき：表情のレイヤーからはまばたきのキーを外し、まばたきのレイヤーだけが動かす
             ctx.blink = false;
