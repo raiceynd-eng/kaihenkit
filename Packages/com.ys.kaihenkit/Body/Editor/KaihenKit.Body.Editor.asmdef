@@ -4,7 +4,8 @@
     "references": [
         "KaihenKit.Core.Editor",
         "KaihenKit.Body.Runtime",
-        "nadena.dev.modular-avatar.core"
+        "nadena.dev.modular-avatar.core",
+        "nadena.dev.ndmf"
     ],
     "includePlatforms": [
         "Editor"
@@ -28,6 +29,11 @@
             "name": "com.vrchat.avatars",
             "expression": "",
             "define": "KAIHEN_AVATARS"
+        },
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "",
+            "define": "KAIHEN_NDMF"
         }
     ],
     "noEngineReferences": false
