@@ -112,7 +112,7 @@ namespace KaihenKit.Expression
         bool IsFace(AnimationClip c)
         {
             if (string.IsNullOrEmpty(_facePath)) return true;
-            return AnimationUtility.GetCurveBindings(c).Any(b => b.path == _facePath && b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal));
+            return AnimationUtility.GetCurveBindings(c).Any(b => FacePose.Retarget(_avatar, b).path == _facePath && b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal));
         }
 
         IEnumerable<AnimationClip> Shown()

@@ -191,18 +191,60 @@ namespace KaihenKit.Core
             }
         }
 
+        static GameObject s_faceFor;
+        static SkinnedMeshRenderer s_face;
+        static string s_facePath;
+        static double s_faceAt;
+
+        /// <summary>
+        /// Where a face key of a clip lands on this avatar. Expressions made for the same face on another avatar (a chimera that
+        /// took this head) point to that avatar's mesh path, such as "Body", which here may be a different mesh without the key.
+        /// Then, if the face mesh has the key, the face mesh's path is used instead. Other bindings come back unchanged
+        /// </summary>
+        public static EditorCurveBinding Retarget(GameObject avatar, EditorCurveBinding b)
+        {
+            if (avatar == null || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) return b;
+            string shape = b.propertyName.Substring(11);
+            var t = string.IsNullOrEmpty(b.path) ? avatar.transform : avatar.transform.Find(b.path);
+            var smr = t != null ? t.GetComponent<SkinnedMeshRenderer>() : null;
+            if (smr != null && smr.sharedMesh != null && smr.sharedMesh.GetBlendShapeIndex(shape) >= 0) return b;
+            // The face mesh is looked up once a second at most (lists call this for every key of every clip)
+            if (s_faceFor != avatar || EditorApplication.timeSinceStartup - s_faceAt > 1.0)
+            {
+                s_faceFor = avatar;
+                s_faceAt = EditorApplication.timeSinceStartup;
+                s_face = KitUtil.FindFaceMesh(avatar);
+                s_facePath = s_face != null ? AnimationUtility.CalculateTransformPath(s_face.transform, avatar.transform) : null;
+            }
+            var face = s_face;
+            if (face == null || face.sharedMesh == null || face.sharedMesh.GetBlendShapeIndex(shape) < 0) return b;
+            string path = s_facePath;
+            if (path == b.path) return b;
+            return EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), b.propertyName);
+        }
+
+        /// <summary>Whether some face key of the clip has to be moved to this avatar's face mesh (see Retarget)</summary>
+        public static bool NeedsRetarget(GameObject avatar, AnimationClip clip)
+        {
+            if (avatar == null || clip == null) return false;
+            foreach (var b in AnimationUtility.GetCurveBindings(clip))
+                if (Retarget(avatar, b) != b) return true;
+            return false;
+        }
+
         static IEnumerable<(SkinnedMeshRenderer smr, int idx, float value, EditorCurveBinding binding)> ClipTargets(GameObject avatar, AnimationClip clip)
         {
             if (avatar == null || clip == null) yield break;
-            foreach (var b in AnimationUtility.GetCurveBindings(clip))
+            foreach (var src in AnimationUtility.GetCurveBindings(clip))
             {
-                if (b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                if (src.type != typeof(SkinnedMeshRenderer) || !src.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                var b = Retarget(avatar, src);
                 var t = string.IsNullOrEmpty(b.path) ? avatar.transform : avatar.transform.Find(b.path);
                 var smr = t != null ? t.GetComponent<SkinnedMeshRenderer>() : null;
                 if (smr == null || smr.sharedMesh == null) continue;
                 int idx = smr.sharedMesh.GetBlendShapeIndex(b.propertyName.Substring(11));
                 if (idx < 0) continue;
-                var curve = AnimationUtility.GetEditorCurve(clip, b);
+                var curve = AnimationUtility.GetEditorCurve(clip, src);
                 if (curve == null) continue;
                 yield return (smr, idx, curve.Evaluate(0f), b);
             }

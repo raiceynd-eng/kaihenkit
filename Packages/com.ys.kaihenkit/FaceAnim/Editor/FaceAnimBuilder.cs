@@ -277,7 +277,7 @@ namespace KaihenKit.FaceAnim
                 string path = AnimationUtility.CalculateTransformPath(smr.transform, avatar.transform);
                 foreach (var b in AnimationUtility.GetCurveBindings(clip))
                 {
-                    if (b.path != path || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                    if (FacePose.Retarget(avatar, b).path != path || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
                     int si = mesh.GetBlendShapeIndex(b.propertyName.Substring(11));
                     if (si < 0) continue;
                     var curve = AnimationUtility.GetEditorCurve(clip, b);
@@ -340,9 +340,9 @@ namespace KaihenKit.FaceAnim
                 string n = b.propertyName.Substring(11);
                 if (!eyeSet.Contains(n) && !IsEyeName(n)) continue;
                 // プレビュー中でも、表情を当てる前の元の顔の値と比べる
-                float def = FacePose.OriginalValue(avatar, b, out var dv) ? dv : 0f;
+                float def = FacePose.OriginalValue(avatar, FacePose.Retarget(avatar, b), out var dv) ? dv : 0f;
                 var curve = AnimationUtility.GetEditorCurve(clip, b);
-                if (curve != null && curve.keys.Any(k => Mathf.Abs(k.value - def) > 1f)) return true;
+                if (curve != null && curve.keys.Any(key => Mathf.Abs(key.value - def) > 1f)) return true;
             }
             return false;
         }
@@ -357,9 +357,9 @@ namespace KaihenKit.FaceAnim
                 if (b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
                 string n = b.propertyName.Substring(11);
                 if (!mouthSet.Contains(n) && !IsMouthName(n)) continue;
-                float def = FacePose.OriginalValue(avatar, b, out var dv) ? dv : 0f;
+                float def = FacePose.OriginalValue(avatar, FacePose.Retarget(avatar, b), out var dv) ? dv : 0f;
                 var curve = AnimationUtility.GetEditorCurve(clip, b);
-                if (curve != null && curve.keys.Any(k => Mathf.Abs(k.value - def) > 1f)) return true;
+                if (curve != null && curve.keys.Any(key => Mathf.Abs(key.value - def) > 1f)) return true;
             }
             return false;
         }
@@ -442,7 +442,7 @@ namespace KaihenKit.FaceAnim
             var set = new HashSet<EditorCurveBinding>();
             foreach (var c in clips)
                 foreach (var b in AnimationUtility.GetCurveBindings(c))
-                    set.Add(b);
+                    set.Add(FacePose.Retarget(avatar, b));
             if (setup.includeFxFaceKeys)
             {
                 var fx = FxController(avatar);
@@ -535,7 +535,7 @@ namespace KaihenKit.FaceAnim
         static AnimationClip Filled(Ctx ctx, AnimationClip src)
         {
             if (src == null) return ctx.defaultClip;
-            if (ctx.wd && !ctx.blink) return src;
+            if (ctx.wd && !ctx.blink && !FacePose.NeedsRetarget(ctx.avatar, src)) return src;
             if (ctx.filled.TryGetValue(src, out var f)) return f;
             // 同じ名前の別アニメーションと混ざらないよう、元ファイルの ID を少し付ける
             var guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(src));
@@ -550,10 +550,11 @@ namespace KaihenKit.FaceAnim
             var have = new HashSet<EditorCurveBinding>();
             if (src != null)
             {
-                foreach (var b in AnimationUtility.GetCurveBindings(src))
+                foreach (var sb in AnimationUtility.GetCurveBindings(src))
                 {
+                    var b = FacePose.Retarget(ctx.avatar, sb); // keys aimed at another avatar's face path go to this face mesh
                     if (ctx.blink && b == ctx.blinkBinding) continue; // まばたきのキーは、まばたきのレイヤーへ
-                    AnimationUtility.SetEditorCurve(clip, b, AnimationUtility.GetEditorCurve(src, b));
+                    AnimationUtility.SetEditorCurve(clip, b, AnimationUtility.GetEditorCurve(src, sb));
                     have.Add(b);
                 }
                 foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(src))
@@ -571,7 +572,8 @@ namespace KaihenKit.FaceAnim
                 float baseV = ctx.blinkDefault;
                 if (src != null)
                 {
-                    var bc = AnimationUtility.GetEditorCurve(src, ctx.blinkBinding);
+                    var bsrc = AnimationUtility.GetCurveBindings(src).FirstOrDefault(x => FacePose.Retarget(ctx.avatar, x) == ctx.blinkBinding);
+                    var bc = bsrc.type != null ? AnimationUtility.GetEditorCurve(src, bsrc) : null;
                     if (bc != null) baseV = bc.Evaluate(0f);
                 }
                 float b01 = Mathf.Clamp01(baseV / 100f);
