@@ -1,4 +1,4 @@
-// マテリアル：色違い
+// マテリアル：色違い（「🎨 色」タブの上半分）
 // 衣装に付いてくる色違いのマテリアル（Black / White など）を、同じフォルダの近くから探してサムネで並べる。
 // 押すと、そのマテリアルに着せ替える（メッシュのマテリアルを入れ替えるだけで、マテリアル自体は変えない・Undo 可）。
 // 着せ替えたら、ほかの部分も同じ色にそろえられる（例：上着を White にしたら、スカートや靴の White も探して入れる）。
@@ -138,17 +138,8 @@ namespace KaihenKit.MaterialTool
                 .Select(x => x.m).ToList();
         }
 
-        void DrawVariants()
+        void DrawVariantsPart(List<MatRow> sel)
         {
-            EditorGUILayout.HelpBox(
-                "衣装に付いている色違いのマテリアルを探して並べます。サムネを押すと、そのマテリアルに着せ替えます。\n" +
-                "メッシュのマテリアルを入れ替えるだけなので、マテリアル自体は変わりません（Undo 可）。", MessageType.None);
-            var sel = Selected();
-            if (sel.Count == 0)
-            {
-                EditorGUILayout.HelpBox("左の一覧で、色を変えたいマテリアルにチェックを入れてください。\n（右クリック →「色違いを探す」でも選べます）", MessageType.Info);
-                return;
-            }
             var cur = sel[0];
             if (_varFor != cur.mat)
             {
@@ -165,7 +156,7 @@ namespace KaihenKit.MaterialTool
                     GUILayout.Label("今： " + cur.mat.name, EditorStyles.boldLabel);
                     var origin = OriginOf(cur.mat);
                     GUILayout.Label((origin != cur.mat ? "改変用コピー（元: " + origin.name + "）　" : "") + "使っているメッシュ: " + string.Join(", ", cur.users.Select(u => u.name).Take(3).ToArray()) + (cur.users.Count > 3 ? " …" : ""), EditorStyles.miniLabel);
-                    if (sel.Count > 1) GUILayout.Label("いくつか選んでいるときは、いちばん上の 1 つだけを着せ替えます（ほかは下の「そろえる」で）", EditorStyles.miniLabel);
+                    if (sel.Count > 1) GUILayout.Label("着せ替えは、いちばん上の 1 つだけです（ほかは着せ替えたあとの「そろえる」で）", EditorStyles.miniLabel);
                 }
             }
 
@@ -181,6 +172,7 @@ namespace KaihenKit.MaterialTool
                         if (GUILayout.Button("ほかの " + _alignPlan.Count + " 個も「" + _alignNew + "」にそろえる", GUILayout.Height(26)))
                         {
                             int n = 0;
+                            Snapshot(_alignPlan.Select(kv => _mats.FirstOrDefault(r => r.mat == kv.Key)).Where(r => r != null).ToList(), "色違いに着せ替え", true);
                             foreach (var kv in _alignPlan)
                             {
                                 var row = _mats.FirstOrDefault(r => r.mat == kv.Key);
@@ -215,10 +207,13 @@ namespace KaihenKit.MaterialTool
                 EditorGUILayout.HelpBox("色違いが見つかりませんでした。「広く探す」を押すか、別の色のマテリアルを Project から下の欄に入れてください。", MessageType.None);
             }
 
-            _varScroll = EditorGUILayout.BeginScrollView(_varScroll);
-            float width = position.width - Mathf.Max(230, position.width * 0.4f) - 30;
+            float width = position.width - Mathf.Max(230, position.width * 0.4f) - 50;
             int cols = Mathf.Max(1, Mathf.FloorToInt(width / (_varThumb + 6)));
             var shown = list.Take(VariantMax).ToList();
+            // The grid gets about a third of the window, so the color sliders below stay in view
+            float need = Mathf.CeilToInt(shown.Count / (float)cols) * (_varThumb + 36);
+            float h = Mathf.Min(need, Mathf.Max(_varThumb + 40, position.height * 0.34f));
+            if (shown.Count > 0) _varScroll = EditorGUILayout.BeginScrollView(_varScroll, GUILayout.Height(h));
             for (int i = 0; i < shown.Count; i += cols)
             {
                 using (new EditorGUILayout.HorizontalScope())
@@ -237,7 +232,7 @@ namespace KaihenKit.MaterialTool
                     }
                 }
             }
-            EditorGUILayout.EndScrollView();
+            if (shown.Count > 0) EditorGUILayout.EndScrollView();
             var other = (Material)EditorGUILayout.ObjectField(new GUIContent("ほかのマテリアルを使う", "Project からドラッグしたマテリアルに着せ替えます"), null, typeof(Material), false);
             if (other != null) PickVariant(cur, other);
             if (AssetPreview.IsLoadingAssetPreviews()) Repaint();
@@ -263,6 +258,7 @@ namespace KaihenKit.MaterialTool
         void PickVariant(MatRow cur, Material to)
         {
             var from = OriginOf(cur.mat);
+            Snapshot(new[] { cur }, "色違いに着せ替え");
             if (!SwapOn(cur, to)) return;
             BuildAlignPlan(cur, from, to);
             Scan();

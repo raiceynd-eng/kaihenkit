@@ -1,5 +1,6 @@
 // 設定コピー：コピー元マテリアルの設定を、シェーダーの項目のまとまり（影・MatCap など）ごとにチェックしてコピーする
 // 項目名はシェーダー本家の表示名（lilToon は lilToon の言語設定、Poiyomi は Poiyomi の表示名）
+// 機能の ON/OFF・lilToon の描画モードと輪郭線・Poiyomi の描画プリセットも、シェーダー本体と同じやり方でそろえる
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
@@ -20,6 +21,7 @@ namespace KaihenKit.MaterialTool
             public string name, label, sub;
             public ShaderPropertyType type;
             public bool noScaleOffset;
+            public bool toggle; // the group's own on/off
         }
 
         class CopyGroup
@@ -49,6 +51,9 @@ namespace KaihenKit.MaterialTool
         Dictionary<string, int> _diff = new Dictionary<string, int>();
         string _diffKey;
         double _diffAt;
+        List<KeyValuePair<string, string>> _preview = new List<KeyValuePair<string, string>>();
+
+        const string ToggleLabel = "使う（ON / OFF）";
 
         // ───── 項目のまとまりを作る ─────
 
@@ -60,7 +65,17 @@ namespace KaihenKit.MaterialTool
             for (int i = 0; i < sh.GetPropertyCount(); i++)
                 if (sh.GetPropertyName(i).StartsWith("m_start_", StringComparison.Ordinal)) { poi = true; break; }
             var groups = poi ? BuildPoiyomi(sh) : BuildByToggle(sh);
-            groups.RemoveAll(g => g.props.Count == 0 && g.toggle == null);
+            // The on/off of a group is an item of its own: checked → the target gets the same on/off as the source
+            foreach (var g in groups)
+            {
+                if (g.toggle == null || g.props.Any(p => p.name == g.toggle)) continue;
+                int i = sh.FindPropertyIndex(g.toggle);
+                if (i < 0) { g.toggle = null; continue; }
+                var t = sh.GetPropertyType(i);
+                if (t != ShaderPropertyType.Float && t != ShaderPropertyType.Range && t != ShaderPropertyType.Int) { g.toggle = null; continue; }
+                g.props.Insert(0, new CopyProp { name = g.toggle, label = ToggleLabel, type = t, toggle = true });
+            }
+            groups.RemoveAll(g => g.props.Count == 0);
             _groupCache[sh] = groups;
             return groups;
         }
@@ -80,7 +95,10 @@ namespace KaihenKit.MaterialTool
 
         static bool Hidden(Shader sh, int i) => (sh.GetPropertyFlags(i) & ShaderPropertyFlags.HideInInspector) != 0;
 
-        /// <summary>Poiyomi: sections are m_start_X … m_end_X, sub-headings s_start_X, the section's on/off is reference_property</summary>
+        /// <summary>
+        /// Poiyomi: sections are m_start_X … m_end_X, sub-headings s_start_X, categories m_X.
+        /// A section's or category's on/off is its reference_property (Outlines: _EnableOutlines)
+        /// </summary>
         static List<CopyGroup> BuildPoiyomi(Shader sh)
         {
             var groups = new List<CopyGroup>();
@@ -93,7 +111,7 @@ namespace KaihenKit.MaterialTool
             for (int i = 0; i < n; i++)
             {
                 string name = sh.GetPropertyName(i);
-                if (!name.StartsWith("m_start_", StringComparison.Ordinal)) continue;
+                if (!name.StartsWith("m_", StringComparison.Ordinal) || name.StartsWith("m_end_", StringComparison.Ordinal)) continue;
                 string r = PoiRef(sh.GetPropertyDescription(i));
                 if (r != null) toggles.Add(r);
             }
@@ -116,8 +134,8 @@ namespace KaihenKit.MaterialTool
                 if (Regex.IsMatch(name, "^s+_end_")) { sub = null; continue; }
                 if (name.StartsWith("m_", StringComparison.Ordinal))
                 {
-                    // Category heading ("Color & Normals", "Shading", …)
-                    category = new CopyGroup { key = name, label = PoiClean(desc, name), order = i };
+                    // Category heading ("Color & Normals", "Outlines", …)
+                    category = new CopyGroup { key = name, label = PoiClean(desc, name), toggle = PoiRef(desc), order = i };
                     category.family = FamilyKey(category.label);
                     groups.Add(category);
                     stack.Clear();
@@ -165,6 +183,7 @@ namespace KaihenKit.MaterialTool
             ("反射・光沢", new[] { "_Smoothness", "_Metallic", "_Reflect", "_ApplyReflection", "_SpecularToon", "_ApplySpecular", "_GSAA" }),
             ("描画", new[] { "_Cull", "_ZWrite", "_ZTest", "_SrcBlend", "_DstBlend", "_BlendOp", "_Stencil", "_Offset", "_ColorMask", "_AlphaToMask", "_Fur", "_Invisible" }),
         };
+        const string LightingSetKey = "_set1";
 
         /// <summary>lilToon and other shaders: each _UseX toggle starts a group of the _X… properties (longest name wins)</summary>
         static List<CopyGroup> BuildByToggle(Shader sh)
@@ -179,7 +198,10 @@ namespace KaihenKit.MaterialTool
                 if (!name.StartsWith("_Use", StringComparison.Ordinal) || name.Length < 6 || !char.IsUpper(name[4])) continue;
                 string stem = name.Substring(4);
                 if (stem.EndsWith("Tex", StringComparison.Ordinal) || stem.EndsWith("Map", StringComparison.Ordinal)) stem = stem.Substring(0, stem.Length - 3);
-                var g = new CopyGroup { key = name, label = ShaderLabel(sh.GetPropertyDescription(i), stem), family = FamilyKey(stem), toggle = name, order = i };
+                string label = ShaderLabel(sh.GetPropertyDescription(i), stem);
+                // lilToon "Use Outline" has no translation key of its own: use the section's ("sOutline" → 輪郭線)
+                if (label.StartsWith("Use ", StringComparison.Ordinal)) label = LilLoc("s" + stem);
+                var g = new CopyGroup { key = name, label = label, family = FamilyKey(stem), toggle = name, order = i };
                 starters.Add(("_" + stem, g));
             }
             var fallback = FallbackSets.Select((s, k) => new CopyGroup { key = "_set" + k, label = s.label, family = s.label, order = int.MaxValue - 100 + k }).ToList();
@@ -282,32 +304,40 @@ namespace KaihenKit.MaterialTool
 
         // ───── 値 ─────
 
-        static bool SameValue(Material a, Material b, string p, ShaderPropertyType type)
+        static bool SameValue(Material a, Material b, CopyProp p)
         {
-            switch (type)
+            if (p.toggle) return MatShader.FeatureOn(a, p.name) == MatShader.FeatureOn(b, p.name);
+            string n = p.name;
+            switch (p.type)
             {
-                case ShaderPropertyType.Color: return a.GetColor(p) == b.GetColor(p);
-                case ShaderPropertyType.Vector: return a.GetVector(p) == b.GetVector(p);
+                case ShaderPropertyType.Color: return a.GetColor(n) == b.GetColor(n);
+                case ShaderPropertyType.Vector: return a.GetVector(n) == b.GetVector(n);
                 case ShaderPropertyType.Float:
-                case ShaderPropertyType.Range: return Mathf.Approximately(a.GetFloat(p), b.GetFloat(p));
-                case ShaderPropertyType.Texture: return a.GetTexture(p) == b.GetTexture(p);
-                case ShaderPropertyType.Int: return a.GetInteger(p) == b.GetInteger(p);
+                case ShaderPropertyType.Range: return Mathf.Approximately(a.GetFloat(n), b.GetFloat(n));
+                case ShaderPropertyType.Texture:
+                    return a.GetTexture(n) == b.GetTexture(n) && (p.noScaleOffset || (a.GetTextureScale(n) == b.GetTextureScale(n) && a.GetTextureOffset(n) == b.GetTextureOffset(n)));
+                case ShaderPropertyType.Int: return a.GetInteger(n) == b.GetInteger(n);
             }
             return true;
         }
 
-        static bool IsOn(Material m, string p) => m.HasProperty(p) && m.GetFloat(p) > 0.5f;
+        static bool IsOn(Material m, string p) => MatShader.FeatureOn(m, p);
 
-        /// <summary>Copy one value (textures with tiling), and keep the shader keyword of on/off properties in step</summary>
-        static void CopyValue(Material src, string sp, Material dst, string dp, ShaderPropertyType type)
+        /// <summary>Copy one value (textures with tiling). On/off items turn the feature on or off (lilToon outline: shader variant)</summary>
+        static void CopyValue(Material src, string sp, Material dst, string dp, ShaderPropertyType type, bool toggle = false)
         {
             if (!dst.HasProperty(dp) || !src.HasProperty(sp)) return;
+            if (toggle)
+            {
+                MatShader.SetFeature(dst, dp, MatShader.FeatureOn(src, sp));
+                return;
+            }
             switch (type)
             {
                 case ShaderPropertyType.Color: dst.SetColor(dp, src.GetColor(sp)); break;
                 case ShaderPropertyType.Vector: dst.SetVector(dp, src.GetVector(sp)); break;
                 case ShaderPropertyType.Float:
-                case ShaderPropertyType.Range: dst.SetFloat(dp, src.GetFloat(sp)); SyncKeyword(dst, dp); break;
+                case ShaderPropertyType.Range: dst.SetFloat(dp, src.GetFloat(sp)); break;
                 case ShaderPropertyType.Int: dst.SetInteger(dp, src.GetInteger(sp)); break;
                 case ShaderPropertyType.Texture:
                     dst.SetTexture(dp, src.GetTexture(sp));
@@ -317,37 +347,10 @@ namespace KaihenKit.MaterialTool
             }
         }
 
-        static void SetOn(Material m, string p)
-        {
-            if (!m.HasProperty(p)) return;
-            m.SetFloat(p, 1f);
-            SyncKeyword(m, p);
-        }
-
-        /// <summary>[Toggle(KEYWORD)] / [ThryToggle(KEYWORD)]: the keyword follows the value</summary>
-        static void SyncKeyword(Material m, string p)
-        {
-            string kw = KeywordOf(m.shader, p);
-            if (kw == null) return;
-            if (m.GetFloat(p) > 0.5f) m.EnableKeyword(kw);
-            else m.DisableKeyword(kw);
-        }
-
-        static string KeywordOf(Shader sh, string p)
-        {
-            int i = sh.FindPropertyIndex(p);
-            if (i < 0) return null;
-            foreach (var a in sh.GetPropertyAttributes(i))
-            {
-                var m = Regex.Match(a, @"^(?:Thry)?Toggle\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)$");
-                if (m.Success && m.Groups[1].Value != "true" && m.Groups[1].Value != "false") return m.Groups[1].Value;
-            }
-            return null;
-        }
-
         static string ValueText(Material m, CopyProp p)
         {
             if (!m.HasProperty(p.name)) return "—";
+            if (p.toggle) return MatShader.FeatureOn(m, p.name) ? "ON" : "OFF";
             switch (p.type)
             {
                 case ShaderPropertyType.Color: return "#" + ColorUtility.ToHtmlStringRGBA(m.GetColor(p.name));
@@ -360,9 +363,50 @@ namespace KaihenKit.MaterialTool
             return "";
         }
 
-        // ───── シェーダー変換 ─────
+        // ───── ON / OFF と描画モードをどうするか ─────
 
-        static bool IsLockedShader(Shader s) => s != null && s.name.StartsWith("Hidden/Locked", StringComparison.Ordinal);
+        /// <summary>
+        /// The on/off a group's feature should get on the targets. The on/off item checked → the same as the source.
+        /// Only other items → a feature on in the source is turned on (off is left alone). Null = leave
+        /// </summary>
+        bool? WantToggle(CopyGroup g)
+        {
+            if (g.toggle == null || !_source.HasProperty(g.toggle)) return null;
+            bool srcOn = MatShader.FeatureOn(_source, g.toggle);
+            if (_props.Contains(g.toggle)) return srcOn;
+            return srcOn && g.props.Any(p => !p.toggle && _props.Contains(p.name)) ? true : (bool?)null;
+        }
+
+        /// <summary>Is the rendering mode ("Rendering Preset" / 描画モード) among the chosen items</summary>
+        bool WantsMode() => _props.Any(p => MatShader.IsModeProp(_source, p));
+
+        /// <summary>lilToon keeps rendering mode and outline in the shader: what the target's shader variant should become</summary>
+        bool LilWant(Material t, List<CopyGroup> chosenGroups, out int? mode, out int? tmode, out bool? outline)
+        {
+            mode = tmode = null;
+            outline = null;
+            var ls = MatShader.Lil(_source);
+            if (!MatShader.LilSwitchable(ls) || !MatShader.LilSwitchable(MatShader.Lil(t))) return false;
+            if (_props.Contains("_TransparentMode")) { mode = ls.mode; tmode = ls.tmode; }
+            var og = chosenGroups.FirstOrDefault(g => g.toggle == "_UseOutline");
+            if (og != null) outline = WantToggle(og);
+            return mode != null || outline != null;
+        }
+
+        /// <summary>
+        /// The rendering mode is copied only between shaders of the same kind (the values mean the same there).
+        /// lilToon: only when both are in the same rendering mode (after the switch: lilMode)
+        /// </summary>
+        bool SameRenderKind(Material t, int? lilMode = null)
+        {
+            var ls = MatShader.Lil(_source);
+            var lt = MatShader.Lil(t);
+            if (ls != null || lt != null)
+                return MatShader.LilSwitchable(ls) && MatShader.LilSwitchable(lt) && (lilMode ?? lt.mode) == ls.mode;
+            return ShaderKind(t) == ShaderKind(_source);
+        }
+
+        // ───── シェーダー変換 ─────
 
         static string RenderKind(Material m) => m.renderQueue >= 2900 ? "trans" : m.renderQueue >= 2450 ? "cut" : "opaque";
 
@@ -373,7 +417,7 @@ namespace KaihenKit.MaterialTool
         Material ConvertTemplate(Material target)
         {
             string kind = ShaderKind(_source);
-            var hit = _mats.Select(r => r.mat).FirstOrDefault(m => m != null && m != target && !IsLockedShader(m.shader) &&
+            var hit = _mats.Select(r => r.mat).FirstOrDefault(m => m != null && m != target && !IsLocked(m) &&
                 ShaderKind(m) == kind && RenderKind(m) == RenderKind(target));
             return hit ?? _source;
         }
@@ -382,17 +426,9 @@ namespace KaihenKit.MaterialTool
         static Shader ConvertShaderOf(Material template)
         {
             if (template == null || template.shader == null) return null;
-            if (!IsLockedShader(template.shader)) return template.shader;
-            string orig = template.GetTag("OriginalShader", false, "");
-            return string.IsNullOrEmpty(orig) ? null : Shader.Find(orig);
+            if (!IsLocked(template)) return template.shader;
+            return MatShader.OriginalShader(template);
         }
-
-        static readonly string[] RenderProps =
-        {
-            "_Mode", "_BlendOp", "_BlendOpAlpha", "_SrcBlend", "_DstBlend", "_SrcBlendAlpha", "_DstBlendAlpha", "_ZWrite", "_ZTest",
-            "_AlphaToCoverage", "_AlphaToMask", "_Cutoff", "_TransparentMode", "_AlphaPremultiply", "_AlphaForceOpaque",
-            "_SrcBlendFA", "_DstBlendFA", "_SrcBlendAlphaFA", "_DstBlendAlphaFA", "_BlendOpFA", "_BlendOpAlphaFA"
-        };
 
         static readonly string[] RenderKeywords = { "_ALPHATEST_ON", "_ALPHABLEND_ON", "_ALPHAPREMULTIPLY_ON", "_ALPHAMODULATE_ON" };
 
@@ -407,18 +443,9 @@ namespace KaihenKit.MaterialTool
             float bumpScale = t.HasProperty("_BumpScale") ? t.GetFloat("_BumpScale") : 1f;
 
             t.shader = sh;
-            foreach (var p in RenderProps)
-                if (template.HasProperty(p) && t.HasProperty(p)) t.SetFloat(p, template.GetFloat(p));
-            t.renderQueue = template.renderQueue;
-            t.SetOverrideTag("RenderType", template.GetTag("RenderType", false, ""));
-
-            // Keywords: transparency ones from the template, feature ones from the target's own on/off values
+            // Keywords: transparency ones from the template, feature ones from the target's own on/off values (SyncKeywords below)
             t.shaderKeywords = template.shaderKeywords.Where(k => RenderKeywords.Contains(k)).ToArray();
-            for (int i = 0; i < sh.GetPropertyCount(); i++)
-            {
-                var type = sh.GetPropertyType(i);
-                if (type == ShaderPropertyType.Float || type == ShaderPropertyType.Range) SyncKeyword(t, sh.GetPropertyName(i));
-            }
+            MatShader.CopyRenderState(template, t);
 
             if (t.HasProperty("_MainTex"))
             {
@@ -431,8 +458,9 @@ namespace KaihenKit.MaterialTool
             {
                 t.SetTexture("_BumpMap", bump);
                 if (t.HasProperty("_BumpScale")) t.SetFloat("_BumpScale", bumpScale);
-                SetOn(t, "_UseBumpMap"); // lilToon
+                if (t.HasProperty("_UseBumpMap")) t.SetFloat("_UseBumpMap", 1f); // lilToon
             }
+            MatShader.SyncKeywords(t);
         }
 
         // ───── すでにテクスチャが入っているときの、別の枠 ─────
@@ -499,18 +527,133 @@ namespace KaihenKit.MaterialTool
             return c.alt != null ? ConflictShift : ConflictKeep;
         }
 
+        // ───── 体に合わせる ─────
+
+        static bool IsLightingGroup(CopyGroup g) => g.key == LightingSetKey || g.key.IndexOf("LightData", StringComparison.OrdinalIgnoreCase) >= 0;
+        static bool IsShadowGroup(CopyGroup g) => g.toggle == "_UseShadow" || g.toggle == "_ShadingEnabled" || g.key == "m_start_PoiShading";
+
+        /// <summary>
+        /// The body's skin material: the body mesh's material named like a body, else the one drawing the most of the mesh
+        /// (face / eyes / hair names are passed over)
+        /// </summary>
+        static Material BodyMaterial(GameObject avatar)
+        {
+            if (avatar == null) return null;
+            // The body mesh, plus the avatar's meshes named like a body (the face may be a mesh of its own)
+            var meshes = new List<SkinnedMeshRenderer>();
+            var main = KitUtil.FindBodyMesh(avatar);
+            if (main != null) meshes.Add(main);
+            foreach (Transform t in avatar.transform)
+            {
+                var s = t.GetComponent<SkinnedMeshRenderer>();
+                if (s != null && !meshes.Contains(s) && !KitUtil.IsEditorOnly(t) && LooksLike(t.name, BodyWords)) meshes.Add(s);
+            }
+            Material best = null;
+            double bestScore = double.MinValue;
+            foreach (var smr in meshes)
+            {
+                var mats = smr.sharedMaterials;
+                var mesh = smr.sharedMesh;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    var m = mats[i];
+                    if (m == null) continue;
+                    double score = mesh != null && i < mesh.subMeshCount ? mesh.GetSubMesh(i).indexCount : 0;
+                    if (LooksLike(smr.name, BodyWords)) score += 1e6;
+                    if (LooksLike(m.name, NotBodyWords)) score -= 1e9;
+                    if (LooksLike(m.name, BodyWords)) score += 1e9;
+                    if (score > bestScore) { best = m; bestScore = score; }
+                }
+            }
+            return best;
+        }
+
+        static readonly string[] BodyWords = { "body", "skin", "素体", "肌", "体" };
+        static readonly string[] NotBodyWords = { "face", "eye", "hair", "lash", "brow", "teeth", "tooth", "tongue", "mouth", "顔", "目", "瞳", "髪", "まつ", "眉", "歯", "舌" };
+        static bool LooksLike(string name, string[] words) { var n = (name ?? "").ToLowerInvariant(); return words.Any(n.Contains); }
+
+        /// <summary>Check the items that make an outfit look like the body: lighting and shadow, without colors and textures (those belong to each material)</summary>
+        int CheckBodyPreset()
+        {
+            _props.Clear();
+            int n = 0;
+            foreach (var g in GroupsOf(_source.shader))
+            {
+                if (!IsLightingGroup(g) && !IsShadowGroup(g)) continue;
+                foreach (var p in g.props)
+                    if (p.type != ShaderPropertyType.Color && p.type != ShaderPropertyType.Texture && _props.Add(p.name)) n++;
+                _openGroups.Add(g.key);
+            }
+            return n;
+        }
+
+        void MatchBody()
+        {
+            var body = BodyMaterial(_avatar);
+            if (body == null)
+            {
+                ShowNotification(new GUIContent("体のマテリアルが見つかりませんでした。「コピー元」に体のマテリアルを入れてください"));
+                return;
+            }
+            _source = body;
+            _diffKey = null;
+            int n = CheckBodyPreset();
+            foreach (var r in _mats) if (r.mat == body) r.on = false;
+            ShowNotification(new GUIContent(n == 0
+                ? "体のマテリアル「" + body.name + "」をコピー元にしました（明るさ・影の項目が見つかりませんでした）"
+                : "体のマテリアル「" + body.name + "」の明るさ・影を選びました。左で衣装のマテリアルを選んでコピーしてください"));
+        }
+
+        // ───── コピーすると変わること ─────
+
+        /// <summary>What a copy would change on one target, in short words</summary>
+        string ChangesOf(Material t, List<CopyGroup> chosenGroups, bool convert)
+        {
+            if (IsLocked(t)) return "ロック中なので変えません（上でロックを解除してください）";
+            var parts = new List<string>();
+            if (convert) parts.Add("シェーダーを " + ShaderKind(_source) + " に変換");
+            bool sameShader = t.shader == _source.shader || convert;
+            var lt = MatShader.Lil(t);
+            if (LilWant(t, chosenGroups, out var mode, out var tmode, out var outline))
+            {
+                if (mode != null && mode != lt.mode) parts.Add("描画モード " + MatShader.LilModeName(lt.mode) + "→" + MatShader.LilModeName(mode.Value));
+                if (outline != null && outline != lt.outline) parts.Add(outline.Value ? "輪郭線を付ける" : "輪郭線を外す");
+            }
+            foreach (var g in chosenGroups)
+            {
+                if (g.toggle == "_UseOutline" && lt != null) continue;
+                var want = WantToggle(g);
+                if (want == null || !t.HasProperty(g.toggle) && !convert) continue;
+                bool now = IsOn(t, g.toggle);
+                if (want != now) parts.Add(g.label + (want.Value ? " OFF→ON" : " ON→OFF"));
+            }
+            if (WantsMode() && SameRenderKind(t, mode) && t.renderQueue != _source.renderQueue)
+                parts.Add("描画順 " + t.renderQueue + "→" + _source.renderQueue);
+            int values = 0, missing = 0;
+            foreach (var g in chosenGroups)
+                foreach (var p in g.props)
+                {
+                    if (p.toggle || !_props.Contains(p.name)) continue;
+                    if (!t.HasProperty(p.name)) { missing++; continue; }
+                    if (!SameValue(t, _source, p)) values++;
+                }
+            if (values > 0) parts.Add((parts.Count > 0 ? "ほか " : "") + values + " 項目の値");
+            if (missing > 0 && !convert && !sameShader) parts.Add("入らない項目 " + missing);
+            return parts.Count == 0 ? "変わる所はありません" : string.Join("、", parts.ToArray());
+        }
+
         // ───── 画面 ─────
 
         void RefreshDiff(List<CopyGroup> groups, List<Material> targets)
         {
-            string key = _source.GetInstanceID() + ":" + string.Join(",", targets.Select(t => t.GetInstanceID() + "/" + t.shader.GetInstanceID()));
+            string key = _source.GetInstanceID() + ":" + _source.shader.GetInstanceID() + ":" + string.Join(",", targets.Select(t => t.GetInstanceID() + "/" + t.shader.GetInstanceID()));
             if (key == _diffKey && EditorApplication.timeSinceStartup - _diffAt < 0.5) return;
             _diffKey = key;
             _diffAt = EditorApplication.timeSinceStartup;
             _diff = new Dictionary<string, int>();
             foreach (var g in groups)
                 foreach (var p in g.props)
-                    _diff[p.name] = targets.Count(t => t.HasProperty(p.name) && !SameValue(t, _source, p.name, p.type));
+                    _diff[p.name] = targets.Count(t => t.HasProperty(p.name) && !SameValue(t, _source, p));
         }
 
         int DiffOf(string p) => _diff.TryGetValue(p, out int n) ? n : 0;
@@ -520,22 +663,26 @@ namespace KaihenKit.MaterialTool
         void DrawCopy()
         {
             EditorGUILayout.HelpBox("「コピー元」の設定のうち、チェックした項目だけを、左でチェックしたマテリアルにコピーします。\n" +
-                "まとまり（影・MatCap など）ごとに選べます。コピー元で ON になっている機能は、コピー先が OFF でも ON にして入れます。", MessageType.None);
+                "まとまり（影・MatCap など）を丸ごとチェックすると、機能の ON / OFF もコピー元と同じにします。一部の項目だけなら、コピー元で ON の機能を ON にするだけです。", MessageType.None);
             using (new EditorGUILayout.HorizontalScope())
             {
+                EditorGUI.BeginChangeCheck();
                 _source = (Material)EditorGUILayout.ObjectField("コピー元", _source, typeof(Material), false);
+                if (EditorGUI.EndChangeCheck()) _diffKey = null;
                 if (GUILayout.Button(new GUIContent("選択中", "Project や左の一覧でクリックしたマテリアルをコピー元にします"), GUILayout.Width(52)))
                 {
-                    if (Selection.activeObject is Material sm) _source = sm;
+                    if (Selection.activeObject is Material sm) { _source = sm; _diffKey = null; }
                     else ShowNotification(new GUIContent("マテリアルを選択してください"));
                 }
+                if (GUILayout.Button(new GUIContent("👤 体に合わせる", "体のマテリアルをコピー元にして、明るさ・影の項目（色と画像は除く）を選びます。衣装の明るさや影を体とそろえたいときに"), GUILayout.Width(100)))
+                    MatchBody();
             }
             if (_source == null || _source.shader == null)
             {
                 GUILayout.Label("左の一覧で右クリック →「設定コピーの「コピー元」にする」でも選べます。", EditorStyles.wordWrappedMiniLabel);
                 return;
             }
-            GUILayout.Label("シェーダー: " + ShaderKind(_source) + "（" + _source.shader.name + "）", EditorStyles.miniLabel);
+            GUILayout.Label("シェーダー: " + ShaderKind(_source) + "（" + _source.shader.name + "）" + (IsLocked(_source) ? "　ロック中（読むだけなので、そのまま使えます）" : ""), EditorStyles.wordWrappedMiniLabel);
 
             var groups = GroupsOf(_source.shader);
             var rows = _mats.Where(m => m.on && m.mat != _source).ToList();
@@ -550,7 +697,7 @@ namespace KaihenKit.MaterialTool
                 if (_onOnly && (g.toggle == null || !IsOn(_source, g.toggle))) continue;
                 bool groupHit = filtering && KitUtil.Search(_propFilter, g.label);
                 var props = g.props.Where(p => (!filtering || groupHit || KitUtil.Search(_propFilter, p.label, p.name, p.sub ?? "")) && (!_diffOnly || DiffOf(p.name) > 0)).ToList();
-                if (props.Count == 0 && !(g.toggle != null && (groupHit || !filtering) && !_diffOnly)) continue;
+                if (props.Count == 0) continue;
                 visible.Add((g, props));
             }
             int visibleProps = visible.Sum(v => v.props.Count);
@@ -597,11 +744,11 @@ namespace KaihenKit.MaterialTool
                 if (nOpen != open && !filtering) { if (nOpen) _openGroups.Add(g.key); else _openGroups.Remove(g.key); }
                 bool all = sel > 0 && sel == g.props.Count;
                 EditorGUI.showMixedValue = sel > 0 && !all;
-                bool nAll = EditorGUILayout.ToggleLeft(new GUIContent(g.label, "このまとまりの項目を全部チェック / 外す"), all, EditorStyles.boldLabel, GUILayout.MinWidth(120));
+                bool nAll = EditorGUILayout.ToggleLeft(new GUIContent(g.label, "このまとまりの項目を全部チェック / 外す（ON / OFF も含む）"), all, EditorStyles.boldLabel, GUILayout.MinWidth(120));
                 EditorGUI.showMixedValue = false;
                 if (nAll != all)
                 {
-                    if (nAll && g.props.Count > 0) foreach (var p in g.props) _props.Add(p.name);
+                    if (nAll) foreach (var p in g.props) _props.Add(p.name);
                     else foreach (var p in g.props) _props.Remove(p.name);
                 }
                 GUILayout.FlexibleSpace();
@@ -609,8 +756,6 @@ namespace KaihenKit.MaterialTool
                 {
                     bool on = IsOn(_source, g.toggle);
                     Chip(on ? "元: ON" : "元: OFF", on ? OnChip : OffChip, "コピー元でこの機能が使われているか");
-                    int off = on ? targets.Count(t => t.HasProperty(g.toggle) && !IsOn(t, g.toggle)) : 0;
-                    if (off > 0) GUILayout.Label(new GUIContent("先の " + off + " 個は OFF→ON", "チェックしてコピーすると、コピー先でもこの機能を ON にします"), EditorStyles.miniLabel);
                 }
                 if (targets.Count > 0 && differ > 0)
                 {
@@ -652,7 +797,8 @@ namespace KaihenKit.MaterialTool
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Space(18);
-                bool nv = EditorGUILayout.ToggleLeft(new GUIContent(p.label, p.name), on, differ > 0 ? EditorStyles.boldLabel : EditorStyles.label, GUILayout.MinWidth(140));
+                var tip = p.toggle ? "チェックすると、コピー先の ON / OFF をコピー元と同じにします（" + p.name + "）" : p.name;
+                bool nv = EditorGUILayout.ToggleLeft(new GUIContent(p.label, tip), on, differ > 0 || p.toggle ? EditorStyles.boldLabel : EditorStyles.label, GUILayout.MinWidth(140));
                 if (nv && !on) _props.Add(p.name);
                 if (!nv && on) _props.Remove(p.name);
                 if (p.type == ShaderPropertyType.Color)
@@ -698,7 +844,7 @@ namespace KaihenKit.MaterialTool
                     using (new EditorGUI.DisabledScope(shader == null))
                         _convert = EditorGUILayout.ToggleLeft(new GUIContent("コピー元と同じシェーダー（" + ShaderKind(_source) + "）に変換してからコピーする",
                             "メインのテクスチャ・色・ノーマルマップはそのまま残します。透け方は、アバターの同じ種類のマテリアルに合わせます"), _convert && shader != null);
-                    if (shader == null) GUILayout.Label("コピー元がロック中で、元のシェーダーが分からないため変換できません。", EditorStyles.miniLabel);
+                    if (shader == null) GUILayout.Label("コピー元がロック中で、元のシェーダーがプロジェクトに無いため変換できません。", EditorStyles.miniLabel);
                     else if (_convert) GUILayout.Label("変換後は見た目が変わることがあります。コピーしたあとで確認してください（Undo 可）。", EditorStyles.miniLabel);
                 }
             }
@@ -734,8 +880,27 @@ namespace KaihenKit.MaterialTool
                 }
             }
 
+            // What the copy will change, per material (worked out on Layout so Repaint draws the same lines)
+            if (_props.Count > 0)
+            {
+                if (Event.current.type == EventType.Layout)
+                {
+                    var chosenGroups = groups.Where(g => g.props.Any(p => _props.Contains(p.name))).ToList();
+                    _preview = targets.Select((t, k) => new KeyValuePair<string, string>(t.name, ChangesOf(t, chosenGroups, _convert && mismatch.Contains(k)))).ToList();
+                }
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    GUILayout.Label("コピーすると変わること", EditorStyles.boldLabel);
+                    foreach (var kv in _preview.Take(8))
+                        GUILayout.Label("・" + kv.Key + "：" + kv.Value, EditorStyles.wordWrappedMiniLabel);
+                    if (_preview.Count > 8) GUILayout.Label("…ほか " + (_preview.Count - 8) + " 個", EditorStyles.miniLabel);
+                    if (_protect && targets.Any(t => !IsLocked(t) && !IsOwnCopy(t)))
+                        GUILayout.Label("🛡 このアバター用のコピーを作ってから変えます", EditorStyles.miniLabel);
+                }
+            }
+
             int locked = targets.Count(IsLocked);
-            using (new EditorGUI.DisabledScope(_props.Count == 0))
+            using (new EditorGUI.DisabledScope(_props.Count == 0 || locked == targets.Count))
             {
                 string label = _props.Count == 0 ? "コピーする項目にチェックを入れてください" :
                     "選んだ " + (targets.Count - locked) + " 個に、" + _props.Count + " 項目をコピー" + (_convert && mismatch.Count > 0 ? "（" + mismatch.Count + " 個はシェーダーを変換）" : "");
@@ -762,40 +927,48 @@ namespace KaihenKit.MaterialTool
                     if (sh != null) convert[k] = (tpl, sh);
                 }
 
+            Snapshot(keep.Select(k => rows[k]), "設定コピー");
             var mats = Editable(keep.Select(k => rows[k]).ToList());
             Undo.RecordObjects(mats.Select(m => (UnityEngine.Object)m).ToArray(), "マテリアル設定コピー");
             var chosenGroups = groups.Where(g => g.props.Any(p => _props.Contains(p.name))).ToList();
+            bool mode = WantsMode();
             int copied = 0;
             for (int i = 0; i < mats.Count; i++)
             {
                 int k = keep[i];
                 var t = mats[i];
                 if (convert.TryGetValue(k, out var cv)) ConvertShader(t, cv.template, cv.shader);
+                // lilToon: switch the shader variant first (rendering mode, outline), then the values go on top
+                if (LilWant(t, chosenGroups, out var lm, out var ltm, out var lo)) MatShader.LilSetVariant(t, lm, ltm, lo);
                 foreach (var g in chosenGroups)
                 {
                     var chosen = g.props.Where(p => _props.Contains(p.name)).ToList();
                     choice.TryGetValue((k, g.key), out var ch);
                     bool conflict = ch.c != null;
+                    var want = WantToggle(g);
                     if (conflict && ch.Item1 == ConflictShift && ch.c.alt != null)
                     {
                         // Into the free slot of the same kind (MatCap → MatCap 2nd)
                         var map = MapTo(g, ch.c.alt, chosen.Select(p => p.name));
-                        foreach (var p in chosen) if (map.TryGetValue(p.name, out var q)) { CopyValue(_source, p.name, t, q, p.type); copied++; }
-                        if (g.toggle != null && ch.c.alt.toggle != null && IsOn(_source, g.toggle)) SetOn(t, ch.c.alt.toggle);
+                        foreach (var p in chosen) if (map.TryGetValue(p.name, out var q)) { CopyValue(_source, p.name, t, q, p.type, p.toggle); copied++; }
+                        if (want == true && ch.c.alt.toggle != null) MatShader.SetFeature(t, ch.c.alt.toggle, true);
                         continue;
                     }
                     foreach (var p in chosen)
                     {
                         if (!t.HasProperty(p.name)) continue;
                         if (conflict && ch.Item1 == ConflictKeep && p.type == ShaderPropertyType.Texture && t.GetTexture(p.name) != null) continue;
-                        CopyValue(_source, p.name, t, p.name, p.type);
+                        CopyValue(_source, p.name, t, p.name, p.type, p.toggle);
                         copied++;
                     }
-                    // A feature on in the source is turned on in the target too
-                    if (g.toggle != null && IsOn(_source, g.toggle)) SetOn(t, g.toggle);
+                    if (want != null) MatShader.SetFeature(t, g.toggle, want.Value);
                 }
+                // Rendering mode chosen: blend settings, render queue and tags go with it (as the shader's own inspector does)
+                if (mode && SameRenderKind(t)) MatShader.CopyRenderState(_source, t);
+                MatShader.SyncKeywords(t);
                 EditorUtility.SetDirty(t);
             }
+            AssetDatabase.SaveAssets();
             _diffKey = null;
             return copied;
         }

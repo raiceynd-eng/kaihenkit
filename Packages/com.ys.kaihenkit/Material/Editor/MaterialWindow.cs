@@ -12,12 +12,11 @@ namespace KaihenKit.MaterialTool
 {
     public partial class MaterialWindow : EditorWindow
     {
-        const int TabSwap = 0, TabColor = 1, TabVariant = 2, TabMenu = 3, TabCopy = 4, TabList = 5;
+        const int TabSwap = 0, TabColor = 1, TabMenu = 2, TabCopy = 3, TabList = 4;
         static readonly GUIContent[] TabNames =
         {
             new GUIContent("🖼 テクスチャ", "テクスチャを別のマテリアルから移す・MatCap をサムネから選ぶ"),
-            new GUIContent("🌈 色を変える", "色合い・鮮やかさ・明るさをスライダーで変える"),
-            new GUIContent("👗 色違い", "衣装に付いている色違いのマテリアルに着せ替える"),
+            new GUIContent("🎨 色", "ショップの色違いに着せ替える・色合いや明るさをスライダーで変える"),
             new GUIContent("🎮 ゲーム内で切替", "ゲームの中でメニューから色を切り替えられるようにする"),
             new GUIContent("📋 設定コピー", "影・明るさ・輪郭線などの設定を、ほかのマテリアルへコピーする"),
             new GUIContent("🗂 コピー管理", "改変用コピーを作る・元のマテリアルに戻す"),
@@ -73,11 +72,15 @@ namespace KaihenKit.MaterialTool
         {
             Undo.undoRedoPerformed -= OnUndoRedo;
             EndMenuPreview();
+            ClearCompare();
         }
+
+        void OnLostFocus() => EndCompareView();
 
         /// <summary>Undo may put the original materials back on the renderers: rescan, keeping the selection (also on the originals)</summary>
         void OnUndoRedo()
         {
+            ClearCompare(); // the old look no longer matches what Undo put back
             if (_avatar == null) return;
             EndMenuPreview(false);
             var keep = _mats.Where(m => m.on && m.mat != null).Select(m => m.mat).ToList();
@@ -150,6 +153,8 @@ namespace KaihenKit.MaterialTool
 
         List<MatRow> Selected() => _mats.Where(m => m.on).ToList();
 
+        static bool IsLocked(Material m) => MatShader.IsLocked(m);
+
         static string ShaderKind(Material m)
         {
             string s = m.shader != null ? m.shader.name : "";
@@ -209,6 +214,7 @@ namespace KaihenKit.MaterialTool
                 if (MatcapIndex(name) != index) continue;
                 m.SetFloat(name, on ? 1f : 0f);
             }
+            MatShader.SyncKeywords(m); // Poiyomi: POI_MATCAP0 … follow the value
         }
 
         // ───── 元のマテリアルを守る（コピーしてから変える） ─────
@@ -319,6 +325,7 @@ namespace KaihenKit.MaterialTool
         int RevertToSource(List<MatRow> rows)
         {
             int n = 0;
+            ClearCompare();
             var back = new List<Material>();
             foreach (var row in rows)
             {
@@ -347,9 +354,10 @@ namespace KaihenKit.MaterialTool
             {
                 EditorGUI.BeginChangeCheck();
                 _avatar = (GameObject)EditorGUILayout.ObjectField("アバター", _avatar, typeof(GameObject), true);
-                if (EditorGUI.EndChangeCheck()) { if (_avatar != null) _avatar = KitUtil.FindAvatarRoot(_avatar); _outfit = null; Scan(); }
+                if (EditorGUI.EndChangeCheck()) { ClearCompare(); if (_avatar != null) _avatar = KitUtil.FindAvatarRoot(_avatar); _outfit = null; Scan(); }
                 if (GUILayout.Button("選択中", GUILayout.Width(52)) && Selection.activeGameObject != null)
                 {
+                    ClearCompare();
                     _avatar = KitUtil.FindAvatarRoot(Selection.activeGameObject);
                     _outfit = null;
                     Scan();
@@ -357,6 +365,7 @@ namespace KaihenKit.MaterialTool
                 if (GUILayout.Button("再読込", GUILayout.Width(52))) Scan();
             }
             DrawProtectBar();
+            DrawCompareBar();
             int newTab = GUILayout.Toolbar(_tab, TabNames, GUILayout.Height(24));
             if (newTab != _tab)
             {
@@ -372,11 +381,11 @@ namespace KaihenKit.MaterialTool
                     DrawMaterialList();
                 using (new EditorGUILayout.VerticalScope())
                 {
+                    if (_tab == TabSwap || _tab == TabColor || _tab == TabCopy) DrawLockBanner(Selected());
                     switch (_tab)
                     {
                         case TabSwap: DrawTextureTab(); break;
-                        case TabColor: DrawColor(); break;
-                        case TabVariant: DrawVariants(); break;
+                        case TabColor: DrawColorTab(); break;
                         case TabMenu: DrawMenu(); break;
                         case TabCopy: DrawCopy(); break;
                         default: DrawDuplicate(); break;
@@ -484,7 +493,7 @@ namespace KaihenKit.MaterialTool
                 }
             }
             EditorGUILayout.EndScrollView();
-            GUILayout.Label("札：コピー＝このキットで作った改変用コピー　ロック＝Poiyomi のロック中（変えられません）", EditorStyles.wordWrappedMiniLabel);
+            GUILayout.Label("札：コピー＝このキットで作った改変用コピー　ロック＝Poiyomi のロック中（右クリックで解除できます）", EditorStyles.wordWrappedMiniLabel);
             if (AssetPreview.IsLoadingAssetPreviews()) Repaint();
         }
 
@@ -527,10 +536,12 @@ namespace KaihenKit.MaterialTool
             Add(menu, new GUIContent("色違いを探す"), false, () =>
             {
                 foreach (var x in _mats) x.on = x == m;
-                _tab = TabVariant;
+                _tab = TabColor;
             });
             var src = SourceOf(m.mat);
             menu.AddSeparator("");
+            if (IsLocked(m.mat))
+                Add(menu, new GUIContent("Poiyomi のロックを解除する"), false, () => UnlockWithDialog(new List<MatRow> { m }, false));
             if (src != null)
                 Add(menu, new GUIContent("元のマテリアルに戻す（" + src.name.Replace("/", "／") + "）"), false, () =>
                 {
@@ -589,7 +600,7 @@ namespace KaihenKit.MaterialTool
             if (sel.Count == 0)
             {
                 EditorGUILayout.HelpBox("左でマテリアルを選んでから、MatCap をクリックすると差し替わります（すぐ見た目に反映・Undo 可）。\n" +
-                                        "※Poiyomi はシェーダーをロック中だと反映されません（Unlock してから）。", MessageType.Info);
+                                        "※Poiyomi のロック中のマテリアルは、上の「ロックを解除する」を押してから。", MessageType.Info);
             }
             else
             {
@@ -642,34 +653,87 @@ namespace KaihenKit.MaterialTool
         void ApplyMatcap(Texture2D tex, List<MatRow> sel)
         {
             if (sel.Count == 0) { ShowNotification(new GUIContent("先に左でマテリアルを選んでください")); return; }
-            var targets = sel.Where(m => MatcapSlots(m.mat).Count > _slot && !IsLocked(m.mat)).ToList();
-            if (targets.Count == 0) { ShowNotification(new GUIContent("選んだマテリアルに、この枠の MatCap がありません")); return; }
-            var mats = Editable(targets);
-            Undo.RecordObjects(mats.Select(m => (UnityEngine.Object)m).ToArray(), "MatCap 差し替え");
-            foreach (var m in mats)
-            {
-                var slots = MatcapSlots(m);
-                m.SetTexture(slots[_slot], tex);
-                SetMatcapEnabled(m, slots[_slot], true);
-                EditorUtility.SetDirty(m);
-            }
-            ShowNotification(new GUIContent(mats.Count + " 個のマテリアルに設定しました"));
+            ShowNotification(new GUIContent(SetMatcap(tex, sel, true)));
             GUIUtility.ExitGUI();
         }
 
         void DisableMatcap(List<MatRow> sel)
         {
+            ShowNotification(new GUIContent(SetMatcap(null, sel, false)));
+            GUIUtility.ExitGUI();
+        }
+
+        /// <summary>Put a MatCap into the chosen slot and turn it on, or turn that slot off. Returns the message</summary>
+        string SetMatcap(Texture2D tex, List<MatRow> sel, bool on)
+        {
+            int locked = sel.Count(m => IsLocked(m.mat));
             var targets = sel.Where(m => MatcapSlots(m.mat).Count > _slot && !IsLocked(m.mat)).ToList();
-            if (targets.Count == 0) return;
+            if (targets.Count == 0)
+                return locked > 0 ? "ロック中のマテリアルは変えられません（上の「ロックを解除」から）" : "選んだマテリアルに、この枠の MatCap がありません";
+            Snapshot(targets, on ? "MatCap 差し替え" : "MatCap を切る");
             var mats = Editable(targets);
-            Undo.RecordObjects(mats.Select(m => (UnityEngine.Object)m).ToArray(), "MatCap を切る");
+            Undo.RecordObjects(mats.Select(m => (UnityEngine.Object)m).ToArray(), on ? "MatCap 差し替え" : "MatCap を切る");
             foreach (var m in mats)
             {
-                SetMatcapEnabled(m, MatcapSlots(m)[_slot], false);
+                var slots = MatcapSlots(m);
+                if (on) m.SetTexture(slots[_slot], tex);
+                SetMatcapEnabled(m, slots[_slot], on);
                 EditorUtility.SetDirty(m);
             }
-            ShowNotification(new GUIContent(mats.Count + " 個の MatCap を切りました"));
-            GUIUtility.ExitGUI();
+            AssetDatabase.SaveAssets();
+            return (on ? mats.Count + " 個のマテリアルに設定しました" : mats.Count + " 個の MatCap を切りました") + (locked > 0 ? "（ロック中の " + locked + " 個は飛ばしました）" : "");
+        }
+
+        // ───── Poiyomi のロック ─────
+
+        static readonly Color LockColor = new Color(0.85f, 0.35f, 0.30f);
+
+        /// <summary>Selected materials that are locked: say so, and offer Poiyomi's unlock</summary>
+        void DrawLockBanner(List<MatRow> sel)
+        {
+            var locked = sel.Where(r => IsLocked(r.mat)).ToList();
+            if (locked.Count == 0) return;
+            var rect = EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUI.DrawRect(new Rect(rect.x, rect.y, 3, rect.height), LockColor);
+            GUILayout.Label("🔒 選んだうち " + locked.Count + " 個は Poiyomi のロック中です（" + string.Join("、", locked.Select(r => r.mat.name).Take(3).ToArray()) + (locked.Count > 3 ? " …" : "") + "）。ロック中は変えられません。", EditorStyles.wordWrappedMiniLabel);
+            if (MatShader.CanUnlock)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button(new GUIContent("ロックを解除する（" + locked.Count + "）", "Poiyomi 本体の機能で解除します。アップロードのときは Poiyomi がまた自動でロックします"), GUILayout.Width(170), GUILayout.Height(22)))
+                        UnlockWithDialog(locked, true);
+                    GUILayout.Label(_protect ? "🛡 このアバター用のコピーを作ってから解除します" : "⚠ 元のマテリアルを直接解除します", EditorStyles.miniLabel);
+                }
+            }
+            else GUILayout.Label("Poiyomi がプロジェクトに入っていないので、ここでは解除できません。", EditorStyles.miniLabel);
+            EditorGUILayout.EndVertical();
+        }
+
+        void UnlockWithDialog(List<MatRow> rows, bool inGui)
+        {
+            if (!_protect && !EditorUtility.DisplayDialog("ロックを解除", "「元のマテリアルを守る」がオフなので、元のマテリアルのロックを直接解除します。\n同じマテリアルを使うほかのアバターも解除された状態になります。", "解除する", "やめる"))
+                return;
+            ShowNotification(new GUIContent(UnlockRows(rows)));
+            if (inGui) GUIUtility.ExitGUI(); // the list changed under the GUI being drawn
+        }
+
+        /// <summary>Unlock these rows with Poiyomi's own unlock (on this avatar's copies when protected). Returns the message</summary>
+        string UnlockRows(List<MatRow> rows)
+        {
+            var locked = rows.Where(r => IsLocked(r.mat)).ToList();
+            if (locked.Count == 0) return "ロック中のマテリアルはありません";
+            ClearCompare();
+            var mats = Editable(locked);
+            Undo.RecordObjects(mats.Select(m => (UnityEngine.Object)m).ToArray(), "ロックを解除");
+            var done = MatShader.Unlock(mats, out var error);
+            foreach (var m in done) EditorUtility.SetDirty(m);
+            AssetDatabase.SaveAssets();
+            _diffKey = null;
+            _colorKey = null;
+            string msg = done.Count > 0 ? done.Count + " 個のロックを解除しました" : "ロックを解除できませんでした";
+            if (error != null) msg += "（" + error + "）";
+            Debug.Log("[改変キット] " + msg);
+            return msg;
         }
 
         // ───── コピー管理（改変用コピー・元に戻す） ─────
@@ -715,6 +779,7 @@ namespace KaihenKit.MaterialTool
                         var nt = (Texture)EditorGUILayout.ObjectField(t, typeof(Texture), false);
                         if (EditorGUI.EndChangeCheck())
                         {
+                            Snapshot(new[] { m }, "テクスチャ差し替え");
                             var target = Editable(new List<MatRow> { m })[0];
                             Undo.RecordObject(target, "テクスチャ差し替え");
                             target.SetTexture(p, nt);
@@ -729,6 +794,7 @@ namespace KaihenKit.MaterialTool
 
         int Duplicate(List<MatRow> sel, string folder, bool notify = true)
         {
+            ClearCompare();
             int n = 0;
             var result = new List<Material>();
             foreach (var row in sel)

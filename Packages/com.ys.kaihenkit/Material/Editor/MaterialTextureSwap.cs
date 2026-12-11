@@ -84,11 +84,6 @@ namespace KaihenKit.MaterialTool
             return string.IsNullOrEmpty(d) ? prop : d;
         }
 
-        static bool IsLocked(Material m)
-        {
-            return m.shader != null && m.shader.name.StartsWith("Hidden/Locked", StringComparison.Ordinal);
-        }
-
         void LoadSwapSource(Material m)
         {
             _swapSrc = m;
@@ -315,7 +310,7 @@ namespace KaihenKit.MaterialTool
                 foreach (var t in targets)
                 {
                     int miss = _swapRows.Count(r => r.on && r.tex != null && ResolveSlot(t.mat, r) == null);
-                    if (IsLocked(t.mat)) notes.Add(t.mat.name + "：ロック中なので変更できません（Poiyomi のロックを解除してください）");
+                    if (IsLocked(t.mat)) notes.Add(t.mat.name + "：ロック中なので変えません（上の「ロックを解除する」から）");
                     else if (miss > 0) notes.Add(t.mat.name + "：入れる場所が無いテクスチャ " + miss + " 枚は飛ばします");
                 }
                 if (notes.Count > 0) EditorGUILayout.HelpBox(string.Join("\n", notes.Take(6)) + (notes.Count > 6 ? "\n…" : ""), MessageType.None);
@@ -337,9 +332,19 @@ namespace KaihenKit.MaterialTool
 
         void ApplySwap(List<MatRow> targets)
         {
+            var msg = SwapTextures(targets);
+            ShowNotification(new GUIContent(msg));
+            Debug.Log("[改変キット] テクスチャ差し替え: " + msg);
+        }
+
+        /// <summary>Put the chosen textures into the targets (turning the matching features on). Returns the message</summary>
+        string SwapTextures(List<MatRow> targets)
+        {
             // Locked materials can't change, and the source itself needs no change: skip both before copying
             int locked = targets.Count(t => IsLocked(t.mat));
-            var mats = Editable(targets.Where(t => !IsLocked(t.mat) && t.mat != _swapSrc).ToList());
+            var rows = targets.Where(t => !IsLocked(t.mat) && t.mat != _swapSrc).ToList();
+            Snapshot(rows, "テクスチャ差し替え");
+            var mats = Editable(rows);
 
             Undo.RecordObjects(mats.ToArray(), "テクスチャ差し替え");
             int put = 0, skipped = 0;
@@ -359,20 +364,20 @@ namespace KaihenKit.MaterialTool
                         m.SetTextureScale(slot, _swapSrc.GetTextureScale(row.prop));
                         m.SetTextureOffset(slot, _swapSrc.GetTextureOffset(row.prop));
                     }
-                    var role = row.role ?? RoleOf(slot);
+                    var role = RoleOf(slot) ?? row.role;
                     if (_swapFlags && role != null && UseFlags.TryGetValue(role, out var flags))
                         foreach (var f in flags)
                             if (m.HasProperty(f)) m.SetFloat(f, 1f);
                     put++;
                 }
+                MatShader.SyncKeywords(m); // Poiyomi: the feature's keyword follows its on/off
                 EditorUtility.SetDirty(m);
             }
             AssetDatabase.SaveAssets();
             var msg = $"{mats.Count} 個のマテリアルに、のべ {put} 枚入れました";
             if (skipped > 0) msg += $"（入れる場所が無い {skipped} 枚は飛ばしました）";
             if (locked > 0) msg += $"　ロック中の {locked} 個は変更していません";
-            ShowNotification(new GUIContent(msg));
-            Debug.Log("[改変キット] テクスチャ差し替え: " + msg);
+            return msg;
         }
     }
 }

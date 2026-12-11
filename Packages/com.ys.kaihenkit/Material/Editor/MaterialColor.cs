@@ -1,4 +1,4 @@
-// マテリアル：色を変える
+// マテリアル：「🎨 色」タブ。上はショップの色違いへの着せ替え（MaterialVariants.cs）、下は色を変えるスライダー
 // 選んだマテリアルの色合い・鮮やかさ・明るさを、スライダーでまとめて変える（シーンの見た目にすぐ反映）。
 // lilToon は「色調補正（HSVG）」、Poiyomi は「Color Adjust」を使う。テクスチャ自体は変えない。
 #if UNITY_EDITOR
@@ -12,6 +12,7 @@ namespace KaihenKit.MaterialTool
     public partial class MaterialWindow
     {
         float _hue, _sat = 100f, _val = 100f;
+        Vector2 _colorScroll;
         string _colorKey;                 // which materials the sliders were read from
         List<Material> _colorMats;        // materials being changed (copies when protected)
 
@@ -78,17 +79,33 @@ namespace KaihenKit.MaterialTool
             EditorUtility.SetDirty(m);
         }
 
-        void DrawColor()
+        void DrawColorTab()
         {
-            EditorGUILayout.HelpBox(
-                "選んだマテリアルの色合い・鮮やかさ・明るさを、まとめて変えます。動かすとシーンの見た目にすぐ反映されます（Undo 可）。\n" +
-                "テクスチャの画像は変えません。lilToon と Poiyomi に対応しています。", MessageType.None);
             var sel = Selected();
             if (sel.Count == 0)
             {
-                EditorGUILayout.HelpBox("左の一覧で、色を変えたいマテリアルにチェックを入れてください（いくつでも。衣装で絞り込んで「全選択」が便利です）。", MessageType.Info);
+                EditorGUILayout.HelpBox("左の一覧で、色を変えたいマテリアルにチェックを入れてください（いくつでも。衣装で絞り込んで「全選択」が便利です）。\n\n" +
+                    "・👗 色違いに着せ替え：衣装に付いている色違いのマテリアル（Black / White など）に入れ替えます\n" +
+                    "・🌈 色合い・明るさ：スライダーで色を変えます（lilToon・Poiyomi）", MessageType.Info);
                 return;
             }
+            _colorScroll = EditorGUILayout.BeginScrollView(_colorScroll);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                PanelHeader("👗 色違いに着せ替え", "サムネを押すと入れ替え（マテリアル自体は変えない・Undo 可）", SrcColor);
+                DrawVariantsPart(sel);
+            }
+            GUILayout.Space(4);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                PanelHeader("🌈 色合い・明るさ", "動かすとすぐ反映（テクスチャの画像は変えない・Undo 可）", DstColor);
+                DrawAdjustPart(sel);
+            }
+            EditorGUILayout.EndScrollView();
+        }
+
+        void DrawAdjustPart(List<MatRow> sel)
+        {
             var ok = sel.Where(r => ColorKindOf(r.mat) != ColorKind.None).ToList();
             var locked = sel.Where(r => IsLocked(r.mat)).ToList();
             var other = sel.Where(r => !IsLocked(r.mat) && ColorKindOf(r.mat) == ColorKind.None).ToList();
@@ -155,6 +172,7 @@ namespace KaihenKit.MaterialTool
             // The cached list is valid only while those materials are still the ones on the avatar
             if (_colorMats == null || _colorMats.Any(m => m == null || !_mats.Any(r => r.mat == m)))
             {
+                Snapshot(rows, "色合い・明るさ");
                 _colorMats = Editable(rows);
                 _colorKey = KeyOf(_mats.Where(r => r.on && ColorKindOf(r.mat) != ColorKind.None).Select(r => r.mat));
             }

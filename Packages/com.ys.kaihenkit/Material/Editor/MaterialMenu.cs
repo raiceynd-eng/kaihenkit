@@ -361,6 +361,7 @@ namespace KaihenKit.MaterialTool
 
         void PreviewChoice(MenuChoice c, List<MatRow> sel)
         {
+            EndCompareView();
             if (_menuBackup == null) _menuBackup = new Dictionary<Renderer, Material[]>();
             foreach (var r in sel.SelectMany(x => x.users).Distinct())
                 if (r != null && !_menuBackup.ContainsKey(r)) _menuBackup[r] = r.sharedMaterials;
