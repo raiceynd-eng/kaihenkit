@@ -126,13 +126,21 @@ namespace KaihenKit.MaterialTool
 
         static Type _lilUtils, _lilShaderUtils, _lilRM, _lilTM, _lilManager;
         static bool _lilTried, _lilInit;
+        static readonly Dictionary<string, MethodInfo> _lilNameMethods = new Dictionary<string, MethodInfo>();
+        static readonly Dictionary<Shader, LilInfo> _lilCache = new Dictionary<Shader, LilInfo>();
 
         static bool LilReady()
         {
             if (!_lilTried)
             {
                 _lilTried = true;
-                var asm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "lilToon.Editor");
+                // lilToon's editor code (its own assembly, or Assembly-CSharp-Editor in old versions)
+                var asm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "lilToon.Editor")
+                          ?? AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a =>
+                          {
+                              try { return a.GetType("lilToon.lilMaterialUtils") != null; }
+                              catch (Exception) { return false; }
+                          });
                 if (asm != null)
                 {
                     _lilUtils = asm.GetType("lilToon.lilMaterialUtils");
@@ -147,7 +155,8 @@ namespace KaihenKit.MaterialTool
 
         static bool LilName(string method, string shaderName)
         {
-            var m = _lilShaderUtils.GetMethod(method, BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null);
+            if (!_lilNameMethods.TryGetValue(method, out var m))
+                _lilNameMethods[method] = m = _lilShaderUtils.GetMethod(method, BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null);
             if (m == null) return false;
             try { return (bool)m.Invoke(null, new object[] { shaderName }); }
             catch (Exception) { return false; }
@@ -159,7 +168,17 @@ namespace KaihenKit.MaterialTool
         public static LilInfo Lil(Material m)
         {
             if (m == null || !IsLilShader(m.shader) || !LilReady()) return null;
-            string n = m.shader.name;
+            // What the shader name says is the same for every material on it (looked up once per shader)
+            if (!_lilCache.TryGetValue(m.shader, out var b)) _lilCache[m.shader] = b = LilOfShader(m.shader.name);
+            return new LilInfo
+            {
+                multi = b.multi, custom = b.custom, lite = b.lite, tess = b.tess, mode = b.mode, tmode = b.tmode,
+                outline = b.multi ? m.HasProperty("_UseOutline") && m.GetFloat("_UseOutline") > 0.5f : b.outline,
+            };
+        }
+
+        static LilInfo LilOfShader(string n)
+        {
             var li = new LilInfo
             {
                 multi = LilName("IsMultiShaderName", n),
@@ -175,7 +194,7 @@ namespace KaihenKit.MaterialTool
             bool one = LilName("IsOnePassShaderName", n);
             bool two = LilName("IsTwoPassShaderName", n);
             li.tess = !li.multi && LilName("IsTessellationShaderName", n);
-            li.outline = li.multi ? m.HasProperty("_UseOutline") && m.GetFloat("_UseOutline") > 0.5f : LilName("IsOutlineShaderName", n);
+            li.outline = !li.multi && LilName("IsOutlineShaderName", n);
             // Same order as lilToon's own inspector (CheckShaderType)
             li.mode = 0;
             if (cutout) li.mode = 1;
@@ -207,9 +226,14 @@ namespace KaihenKit.MaterialTool
             int nm = mode ?? li.mode, nt = tmode ?? li.tmode;
             bool no = outline ?? li.outline;
             if (nm == li.mode && nt == li.tmode && no == li.outline) return true;
+            // (Material, RenderingMode, TransparentMode, isoutl, islite, istess[, ismulti]): older lilToon has no ismulti
             var setup = _lilUtils.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                .FirstOrDefault(x => x.Name == "SetupMaterialWithRenderingMode" && x.GetParameters().Length == 7);
+                .Where(x => x.Name == "SetupMaterialWithRenderingMode" && (x.GetParameters().Length == 7 || x.GetParameters().Length == 6) &&
+                            x.GetParameters()[3].Name == "isoutl" && x.GetParameters()[4].Name == "islite" && x.GetParameters()[5].Name == "istess")
+                .OrderByDescending(x => x.GetParameters().Length).FirstOrDefault();
             if (setup == null) return false;
+            var args = new List<object> { m, Enum.ToObject(_lilRM, nm), Enum.ToObject(_lilTM, nt), no, li.lite, li.tess };
+            if (setup.GetParameters().Length == 7) args.Add(false);
             if (!_lilInit)
             {
                 _lilInit = true;
@@ -219,7 +243,7 @@ namespace KaihenKit.MaterialTool
             var before = m.shader;
             try
             {
-                setup.Invoke(null, new object[] { m, Enum.ToObject(_lilRM, nm), Enum.ToObject(_lilTM, nt), no, li.lite, li.tess, false });
+                setup.Invoke(null, args.ToArray());
             }
             catch (Exception e)
             {

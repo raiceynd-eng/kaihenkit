@@ -66,11 +66,29 @@ namespace KaihenKit.MaterialTool
         {
             _protect = EditorPrefs.GetBool(ProtectKey, true);
             Undo.undoRedoPerformed += OnUndoRedo;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += OnSceneSaving;
+            EditorApplication.playModeStateChanged += OnPlayMode;
+        }
+
+        /// <summary>Scene previews (menu colors, the old look) are never saved into the scene or taken into Play mode</summary>
+        void OnSceneSaving(UnityEngine.SceneManagement.Scene scene, string path) => EndPreviews();
+
+        void OnPlayMode(PlayModeStateChange s)
+        {
+            if (s == PlayModeStateChange.ExitingEditMode) EndPreviews();
+        }
+
+        void EndPreviews()
+        {
+            EndCompareView();
+            EndMenuPreview();
         }
 
         void OnDisable()
         {
             Undo.undoRedoPerformed -= OnUndoRedo;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving -= OnSceneSaving;
+            EditorApplication.playModeStateChanged -= OnPlayMode;
             EndMenuPreview();
             ClearCompare();
         }
@@ -198,6 +216,11 @@ namespace KaihenKit.MaterialTool
             return 1;
         }
 
+        // The MatCap's own on/off only: lilToon _UseMatCap / _UseMatCap2nd, Poiyomi _MatcapEnable / _Matcap2Enable …
+        // (not Poiyomi's _MatcapApplyToAlphaEnabled, _Matcap0CircleMaskEnabled, _MatcapHueShiftEnabled …)
+        static readonly System.Text.RegularExpressions.Regex MatcapSwitch =
+            new System.Text.RegularExpressions.Regex("^_(UseMatCap(2nd|3rd)?|Matcap[0-9]?Enable)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
         /// <summary>MatCap を使う設定（_UseMatCap など）を ON / OFF にする</summary>
         static void SetMatcapEnabled(Material m, string texProp, bool on)
         {
@@ -207,12 +230,11 @@ namespace KaihenKit.MaterialTool
             for (int i = 0; i < n; i++)
             {
                 var t = sh.GetPropertyType(i);
-                if (t != UnityEngine.Rendering.ShaderPropertyType.Float && t != UnityEngine.Rendering.ShaderPropertyType.Range) continue;
+                if (t != UnityEngine.Rendering.ShaderPropertyType.Float && t != UnityEngine.Rendering.ShaderPropertyType.Range && t != UnityEngine.Rendering.ShaderPropertyType.Int) continue;
                 string name = sh.GetPropertyName(i);
-                if (!KitUtil.Has(name, "matcap")) continue;
-                if (!(KitUtil.Has(name, "use") || KitUtil.Has(name, "enable"))) continue;
-                if (MatcapIndex(name) != index) continue;
-                m.SetFloat(name, on ? 1f : 0f);
+                if (!MatcapSwitch.IsMatch(name) || MatcapIndex(name) != index) continue;
+                if (t == UnityEngine.Rendering.ShaderPropertyType.Int) m.SetInteger(name, on ? 1 : 0);
+                else m.SetFloat(name, on ? 1f : 0f);
             }
             MatShader.SyncKeywords(m); // Poiyomi: POI_MATCAP0 … follow the value
         }
@@ -354,15 +376,16 @@ namespace KaihenKit.MaterialTool
             {
                 EditorGUI.BeginChangeCheck();
                 _avatar = (GameObject)EditorGUILayout.ObjectField("アバター", _avatar, typeof(GameObject), true);
-                if (EditorGUI.EndChangeCheck()) { ClearCompare(); if (_avatar != null) _avatar = KitUtil.FindAvatarRoot(_avatar); _outfit = null; Scan(); }
+                if (EditorGUI.EndChangeCheck()) { EndMenuPreview(); ClearCompare(); if (_avatar != null) _avatar = KitUtil.FindAvatarRoot(_avatar); _outfit = null; Scan(); }
                 if (GUILayout.Button("選択中", GUILayout.Width(52)) && Selection.activeGameObject != null)
                 {
+                    EndMenuPreview();
                     ClearCompare();
                     _avatar = KitUtil.FindAvatarRoot(Selection.activeGameObject);
                     _outfit = null;
                     Scan();
                 }
-                if (GUILayout.Button("再読込", GUILayout.Width(52))) Scan();
+                if (GUILayout.Button("再読込", GUILayout.Width(52))) { EndMenuPreview(); Scan(); }
             }
             DrawProtectBar();
             DrawCompareBar();

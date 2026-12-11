@@ -188,7 +188,7 @@ namespace KaihenKit.MaterialTool
                 if (colorable < sel.Count)
                     GUILayout.Label(colorable == 0 ? "色を変えたコピーは lilToon・Poiyomi（ロックなし）だけです" : "色を変えたコピーは、lilToon・Poiyomi（ロックなし）の " + colorable + " 個だけ変わります", EditorStyles.wordWrappedMiniLabel);
 
-                // 色違いのマテリアルから（「👗 色違い」タブと同じ探し方）
+                // 色違いのマテリアルから（「🎨 色」タブの着せ替えと同じ探し方）
                 DrawMenuVariants(sel);
                 if (GUILayout.Button(new GUIContent("+ 空の選択肢（マテリアルを手で入れる）", "Project からマテリアルをドラッグして入れます"), GUILayout.Height(20)))
                     _menuChoices.Add(new MenuChoice { name = "選択肢" + (_menuChoices.Count + 1) });
@@ -329,6 +329,7 @@ namespace KaihenKit.MaterialTool
                 existing.shader = made.shader;
                 existing.CopyPropertiesFromMaterial(made);
                 existing.shaderKeywords = made.shaderKeywords;
+                existing.renderQueue = made.renderQueue;
                 EditorUtility.SetDirty(existing);
                 UnityEngine.Object.DestroyImmediate(made);
                 return existing;

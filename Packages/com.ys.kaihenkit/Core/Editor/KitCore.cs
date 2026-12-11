@@ -363,7 +363,7 @@ namespace KaihenKit.Core
             new ToolInfo { name = "アセットカタログ", desc = "入れた商品をサムネで探す・BOOTH連携・未導入・クレジット出力", menu = KitUtil.MenuRoot + "アセットカタログ" },
             new ToolInfo { name = "パーツ組み合わせ", desc = "衣装ごとに使うパーツだけ残して組み合わせる（A の上着＋B のスカートなど）。骨は追従する分だけ残す・元に戻せる", menu = KitUtil.MenuRoot + "パーツ組み合わせ" },
             new ToolInfo { name = "衣装メニュー作成", desc = "トグル・体型ラジアル・シェイプキー同期・貫通対策・コーデ・アイコン", menu = KitUtil.MenuRoot + "衣装メニュー作成" },
-            new ToolInfo { name = "マテリアル", desc = "マテリアルのテクスチャを別のマテリアルへ差し替え（シェーダー違いもOK）、MatCap、設定の一括コピー", menu = KitUtil.MenuRoot + "マテリアル・テクスチャ" },
+            new ToolInfo { name = "マテリアル", desc = "テクスチャ・MatCap の差し替え（シェーダー違いもOK）、色違い・色の変更、設定コピー（体に合わせる）、Poiyomi のロック解除", menu = KitUtil.MenuRoot + "マテリアル・テクスチャ" },
             new ToolInfo { name = "体型・位置調整", desc = "胸・脚の長さ・小顔などのスライダーやシーンのハンドルで体型を変える。プリセット、衣装にも反映、足を床に・視点を目に自動で合わせる", menu = KitUtil.MenuRoot + "体型・位置調整" },
             new ToolInfo { name = "表情メニュー作成", desc = "アニメを入れるだけでジェスチャー表情・メニューで表情選択・パターン切り替え・なめらかな遷移を作る（MAで非破壊）", menu = KitUtil.MenuRoot + "表情改変/表情メニュー作成", group = FaceGroup },
             new ToolInfo { name = "フェイスビューアー", desc = "たくさんの表情アニメーションを顔のサムネで一覧。クリックで確認、ドラッグで欄へ入れる", menu = KitUtil.MenuRoot + "表情改変/フェイスビューアー", group = FaceGroup },

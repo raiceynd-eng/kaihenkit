@@ -48,10 +48,12 @@ namespace KaihenKit.MaterialTool
         readonly Dictionary<string, int> _conflictChoice = new Dictionary<string, int>(); // material id + group → choice
         string _propFilter = "";
         bool _diffOnly, _onOnly, _convert;
+        Material _convertFor; // converting the shader is asked again for each source
         Dictionary<string, int> _diff = new Dictionary<string, int>();
         string _diffKey;
         double _diffAt;
         List<KeyValuePair<string, string>> _preview = new List<KeyValuePair<string, string>>();
+        bool _previewCopies; // with protect on, some targets get this avatar's copy first
 
         const string ToggleLabel = "使う（ON / OFF）";
 
@@ -278,8 +280,11 @@ namespace KaihenKit.MaterialTool
                 _lilTried = true;
                 try
                 {
-                    var t = AppDomain.CurrentDomain.GetAssemblies().Where(a => a.GetName().Name == "lilToon.Editor")
-                        .Select(a => a.GetType("lilToon.lilLanguageManager")).FirstOrDefault(x => x != null);
+                    var t = AppDomain.CurrentDomain.GetAssemblies().Select(a =>
+                    {
+                        try { return a.GetType("lilToon.lilLanguageManager"); }
+                        catch (Exception) { return null; }
+                    }).FirstOrDefault(x => x != null);
                     if (t != null)
                     {
                         t.GetMethod("InitializeLanguage", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(null, null);
@@ -642,6 +647,22 @@ namespace KaihenKit.MaterialTool
             return parts.Count == 0 ? "変わる所はありません" : string.Join("、", parts.ToArray());
         }
 
+        /// <summary>Would「元のマテリアルを守る」copy some of these first (same test as IsOwnCopy, with one look through the scene)</summary>
+        bool WillCopy(List<Material> targets)
+        {
+            string folder = MaterialFolder() + "/";
+            var open = targets.Where(t => !IsLocked(t)).ToList();
+            if (open.Any(t => !AssetDatabase.GetAssetPath(t).StartsWith(folder, StringComparison.Ordinal))) return true;
+            if (open.Count == 0) return false;
+            var outside = new HashSet<Material>();
+            foreach (var r in FindObjectsOfType<Renderer>(true))
+            {
+                if (r == null || r.transform.IsChildOf(_avatar.transform) || EditorUtility.IsPersistent(r)) continue;
+                foreach (var m in r.sharedMaterials) if (m != null) outside.Add(m);
+            }
+            return open.Any(outside.Contains);
+        }
+
         // ───── 画面 ─────
 
         void RefreshDiff(List<CopyGroup> groups, List<Material> targets)
@@ -682,6 +703,7 @@ namespace KaihenKit.MaterialTool
                 GUILayout.Label("左の一覧で右クリック →「設定コピーの「コピー元」にする」でも選べます。", EditorStyles.wordWrappedMiniLabel);
                 return;
             }
+            if (_convertFor != _source) { _convert = false; _convertFor = _source; }
             GUILayout.Label("シェーダー: " + ShaderKind(_source) + "（" + _source.shader.name + "）" + (IsLocked(_source) ? "　ロック中（読むだけなので、そのまま使えます）" : ""), EditorStyles.wordWrappedMiniLabel);
 
             var groups = GroupsOf(_source.shader);
@@ -887,6 +909,7 @@ namespace KaihenKit.MaterialTool
                 {
                     var chosenGroups = groups.Where(g => g.props.Any(p => _props.Contains(p.name))).ToList();
                     _preview = targets.Select((t, k) => new KeyValuePair<string, string>(t.name, ChangesOf(t, chosenGroups, _convert && mismatch.Contains(k)))).ToList();
+                    _previewCopies = _protect && WillCopy(targets);
                 }
                 using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                 {
@@ -894,7 +917,7 @@ namespace KaihenKit.MaterialTool
                     foreach (var kv in _preview.Take(8))
                         GUILayout.Label("・" + kv.Key + "：" + kv.Value, EditorStyles.wordWrappedMiniLabel);
                     if (_preview.Count > 8) GUILayout.Label("…ほか " + (_preview.Count - 8) + " 個", EditorStyles.miniLabel);
-                    if (_protect && targets.Any(t => !IsLocked(t) && !IsOwnCopy(t)))
+                    if (_previewCopies)
                         GUILayout.Label("🛡 このアバター用のコピーを作ってから変えます", EditorStyles.miniLabel);
                 }
             }

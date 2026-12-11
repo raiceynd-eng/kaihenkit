@@ -176,7 +176,7 @@ namespace KaihenKit.MaterialTool
                 _colorMats = Editable(rows);
                 _colorKey = KeyOf(_mats.Where(r => r.on && ColorKindOf(r.mat) != ColorKind.None).Select(r => r.mat));
             }
-            Undo.RecordObjects(_colorMats.ToArray(), "色を変える");
+            Undo.RecordObjects(_colorMats.ToArray(), "色合い・明るさ");
             foreach (var m in _colorMats) WriteColor(m, h, s, v);
             SceneView.RepaintAll();
         }

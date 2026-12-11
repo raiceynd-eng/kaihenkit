@@ -343,6 +343,8 @@ namespace KaihenKit.MaterialTool
             // Locked materials can't change, and the source itself needs no change: skip both before copying
             int locked = targets.Count(t => IsLocked(t.mat));
             var rows = targets.Where(t => !IsLocked(t.mat) && t.mat != _swapSrc).ToList();
+            if (rows.Count == 0)
+                return locked > 0 ? "ロック中のマテリアルは変えられません（上の「ロックを解除する」から）" : "変えるマテリアルがありません（「元」と同じマテリアルだけです）";
             Snapshot(rows, "テクスチャ差し替え");
             var mats = Editable(rows);
 
