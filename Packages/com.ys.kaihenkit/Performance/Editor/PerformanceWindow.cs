@@ -36,6 +36,46 @@ namespace KaihenKit.Performance
         };
 
         static readonly string[] PlatformNames = { "PC", "Quest / スマホ" };
+
+        // Max Size before "半分に", per texture GUID (this project only), so it can be put back
+        const string TexSizesPath = "Library/KaihenKit/texture_max_sizes.txt";
+        static Dictionary<string, int> s_texSizes;
+
+        static Dictionary<string, int> TexSizes
+        {
+            get
+            {
+                if (s_texSizes != null) return s_texSizes;
+                s_texSizes = new Dictionary<string, int>();
+                try
+                {
+                    if (System.IO.File.Exists(TexSizesPath))
+                        foreach (var line in System.IO.File.ReadAllLines(TexSizesPath))
+                        {
+                            var kv = line.Split('\t');
+                            if (kv.Length == 2 && int.TryParse(kv[1], out int v)) s_texSizes[kv[0]] = v;
+                        }
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[改変キット] テクスチャの元のサイズを読めませんでした: " + e.Message);
+                }
+                return s_texSizes;
+            }
+        }
+
+        static void SaveTexSizes()
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(TexSizesPath));
+                System.IO.File.WriteAllLines(TexSizesPath, TexSizes.Select(kv => kv.Key + "\t" + kv.Value));
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[改変キット] テクスチャの元のサイズを保存できませんでした: " + e.Message);
+            }
+        }
         static readonly string[] TabNames = { "内訳", "パーツ別（外したら）", "テクスチャ" };
 
         class PartResult
@@ -518,13 +558,31 @@ namespace KaihenKit.Performance
                 GUILayout.FlexibleSpace();
                 string path = AssetDatabase.GetAssetPath(t.tex);
                 var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+                string guid = AssetDatabase.AssetPathToGUID(path);
+                if (imp != null && TexSizes.TryGetValue(guid, out int orig) && orig != imp.maxTextureSize)
+                {
+                    if (GUILayout.Button(new GUIContent("元に戻す", "半分にする前の最大サイズ（" + orig + "）に戻します"), GUILayout.Width(64), GUILayout.Height(28)))
+                    {
+                        imp.maxTextureSize = orig;
+                        imp.SaveAndReimport();
+                        TexSizes.Remove(guid);
+                        SaveTexSizes();
+                        Measure(false);
+                        GUIUtility.ExitGUI();
+                    }
+                }
                 if (imp != null && Mathf.Max(t.tex.width, t.tex.height) > 512)
                 {
-                    if (GUILayout.Button(new GUIContent("半分に", "このテクスチャの最大サイズ（Max Size）を半分にします。同じ画像を使う他のアバターにも反映されます。"), GUILayout.Width(56), GUILayout.Height(28)))
+                    if (GUILayout.Button(new GUIContent("半分に", "このテクスチャの最大サイズ（Max Size）を半分にします。同じ画像を使う他のアバターにも反映されます。「元に戻す」で戻せます。"), GUILayout.Width(56), GUILayout.Height(28)))
                     {
                         int next = Mathf.Max(256, Mathf.Min(imp.maxTextureSize, Mathf.Max(t.tex.width, t.tex.height)) / 2);
-                        if (EditorUtility.DisplayDialog("テクスチャの最大サイズ", t.tex.name + " の最大サイズを " + next + " にします。\n同じ画像を使う他のアバターにも反映されます。", "変更", "やめる"))
+                        if (EditorUtility.DisplayDialog("テクスチャの最大サイズ", t.tex.name + " の最大サイズを " + next + " にします。\n同じ画像を使う他のアバターにも反映されます（あとで「元に戻す」で戻せます）。", "変更", "やめる"))
                         {
+                            if (!TexSizes.ContainsKey(guid))
+                            {
+                                TexSizes[guid] = imp.maxTextureSize;
+                                SaveTexSizes();
+                            }
                             imp.maxTextureSize = next;
                             imp.SaveAndReimport();
                             Measure(false);
