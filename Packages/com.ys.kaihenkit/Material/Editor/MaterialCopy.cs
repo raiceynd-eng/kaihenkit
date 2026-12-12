@@ -655,7 +655,7 @@ namespace KaihenKit.MaterialTool
             if (open.Any(t => !AssetDatabase.GetAssetPath(t).StartsWith(folder, StringComparison.Ordinal))) return true;
             if (open.Count == 0) return false;
             var outside = new HashSet<Material>();
-            foreach (var r in FindObjectsOfType<Renderer>(true))
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 if (r == null || r.transform.IsChildOf(_avatar.transform) || EditorUtility.IsPersistent(r)) continue;
                 foreach (var m in r.sharedMaterials) if (m != null) outside.Add(m);

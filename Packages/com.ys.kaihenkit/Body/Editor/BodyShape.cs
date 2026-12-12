@@ -571,7 +571,7 @@ namespace KaihenKit.Body
             using (new EditorGUILayout.HorizontalScope())
             {
                 _sceneHandles = GUILayout.Toggle(_sceneHandles, new GUIContent("シーンにハンドルを出す", "選んでいる部位の骨に、ドラッグで変えられる印と % を出します"), EditorStyles.miniButton);
-                bool so = GUILayout.Toggle(_showOriginal, new GUIContent("元の体型と比べる", "押している間、変える前の体型を表示します"), EditorStyles.miniButton);
+                bool so = GUILayout.Toggle(_showOriginal, new GUIContent(_showOriginal ? "👀 元の体型を表示中（押すと戻す）" : "元の体型と比べる", "押すと、変える前の体型を表示します。もう一度押すと今の体型に戻ります"), EditorStyles.miniButton);
                 if (so != _showOriginal)
                 {
                     _showOriginal = so;
@@ -849,6 +849,23 @@ namespace KaihenKit.Body
             if (_shapeHooked) return;
             SceneView.duringSceneGui += OnSceneShape;
             _shapeHooked = true;
+        }
+
+        // "元の体型と比べる" puts the original bones back in the scene: show the shape again before a save, Play or upload
+        void OnEnable() => KitPreview.EndAll += EndCompare;
+
+        void OnDisable()
+        {
+            KitPreview.EndAll -= EndCompare;
+            EndCompare();
+        }
+
+        void EndCompare()
+        {
+            if (!_showOriginal) return;
+            _showOriginal = false;
+            if (_avatar != null) ApplyShape();
+            Repaint();
         }
 
         void OnDestroy()

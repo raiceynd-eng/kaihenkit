@@ -32,7 +32,14 @@ namespace KaihenKit.FaceAnim
             if (w._avatar == null) w.SetAvatar(KitUtil.GuessAvatar());
         }
 
-        void OnDisable() => StopPreview();
+        // a shape key shown here is set on the face directly: put it back before a save, Play or upload
+        void OnEnable() => KitPreview.EndAll += StopPreview;
+
+        void OnDisable()
+        {
+            KitPreview.EndAll -= StopPreview;
+            StopPreview();
+        }
         void OnHierarchyChange() { if (_avatar != null) Refresh(); _report = null; Repaint(); }
 
         void SetAvatar(GameObject a)

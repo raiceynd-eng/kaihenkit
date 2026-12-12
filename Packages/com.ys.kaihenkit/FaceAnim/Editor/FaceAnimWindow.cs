@@ -31,8 +31,11 @@ namespace KaihenKit.FaceAnim
             if (w._avatar == null) w.SetAvatar(KitUtil.GuessAvatar());
         }
 
+        void OnEnable() => KitPreview.EndAll += StopPreview;
+
         void OnDisable()
         {
+            KitPreview.EndAll -= StopPreview;
             StopPreview();
             ClearBlinkThumbs();
             ClearLipThumbs();

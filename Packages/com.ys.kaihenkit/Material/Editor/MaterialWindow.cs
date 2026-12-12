@@ -66,18 +66,10 @@ namespace KaihenKit.MaterialTool
         {
             _protect = EditorPrefs.GetBool(ProtectKey, true);
             Undo.undoRedoPerformed += OnUndoRedo;
-            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += OnSceneSaving;
-            EditorApplication.playModeStateChanged += OnPlayMode;
+            KitPreview.EndAll += EndPreviews;
         }
 
-        /// <summary>Scene previews (menu colors, the old look) are never saved into the scene or taken into Play mode</summary>
-        void OnSceneSaving(UnityEngine.SceneManagement.Scene scene, string path) => EndPreviews();
-
-        void OnPlayMode(PlayModeStateChange s)
-        {
-            if (s == PlayModeStateChange.ExitingEditMode) EndPreviews();
-        }
-
+        /// <summary>Scene previews (menu colors, the old look) are never saved into the scene, taken into Play mode or uploaded</summary>
         void EndPreviews()
         {
             EndCompareView();
@@ -87,8 +79,7 @@ namespace KaihenKit.MaterialTool
         void OnDisable()
         {
             Undo.undoRedoPerformed -= OnUndoRedo;
-            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving -= OnSceneSaving;
-            EditorApplication.playModeStateChanged -= OnPlayMode;
+            KitPreview.EndAll -= EndPreviews;
             EndMenuPreview();
             ClearCompare();
         }

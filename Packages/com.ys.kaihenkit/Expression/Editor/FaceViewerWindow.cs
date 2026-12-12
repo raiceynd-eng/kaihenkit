@@ -48,10 +48,12 @@ namespace KaihenKit.Expression
             _zoom = EditorPrefs.GetFloat("KaihenKit.FaceViewer.Zoom", 1f);
             _wholeHead = EditorPrefs.GetBool("KaihenKit.FaceViewer.Whole", false);
             _bg = EditorPrefs.GetInt("KaihenKit.FaceViewer.Bg", 0);
+            KitPreview.EndAll += StopPreview;
         }
 
         void OnDisable()
         {
+            KitPreview.EndAll -= StopPreview;
             StopPreview();
             ClearThumbs();
         }

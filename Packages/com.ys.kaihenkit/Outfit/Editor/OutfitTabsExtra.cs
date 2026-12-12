@@ -545,7 +545,14 @@ namespace KaihenKit.Outfit
             }
         }
 
-        void OnDisable() => EndCoordPreview();
+        // "シーンで見る" switches objects on and off directly: put them back before a save, Play or upload
+        void OnEnable() => KitPreview.EndAll += EndCoordPreview;
+
+        void OnDisable()
+        {
+            KitPreview.EndAll -= EndCoordPreview;
+            EndCoordPreview();
+        }
 
         static bool Get(Coord c, ToggleRow r) => c.values.TryGetValue(r.param, out var v) ? v : r.initial;
 

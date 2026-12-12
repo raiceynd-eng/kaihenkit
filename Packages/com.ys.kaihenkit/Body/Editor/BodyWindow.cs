@@ -102,6 +102,7 @@ namespace KaihenKit.Body
 
         void SetAvatar(GameObject a)
         {
+            EndCompare(); // the avatar being left keeps its shape
             _avatar = a;
             _anim = a != null ? a.GetComponent<Animator>() : null;
             _extra.Clear();

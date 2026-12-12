@@ -13,6 +13,6 @@ R=""
 for d in "$REFS"/*.dll; do R="$R -r:$d"; done
 cd "$ROOT/Packages/com.ys.kaihenkit"
 DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet "$CSC" -nologo -nowarn:1701,1702 -target:library -out:/tmp/kaihenkit_check.dll \
-  -define:UNITY_EDITOR -define:KAIHEN_MA -define:KAIHEN_NDMF -langversion:9 -nostdlib -noconfig \
+  -define:UNITY_EDITOR -define:KAIHEN_MA -define:KAIHEN_NDMF -define:KAIHEN_VRCBASE -langversion:9 -nostdlib -noconfig \
   -r:"$FX/mscorlib.dll" -r:"$FX/System.dll" -r:"$FX/System.Core.dll" -r:"$FX/Facades/netstandard.dll" $R \
   $(find . -name "*.cs") 2>&1 | grep -E "error|warning CS" || echo "OK（エラーなし）"

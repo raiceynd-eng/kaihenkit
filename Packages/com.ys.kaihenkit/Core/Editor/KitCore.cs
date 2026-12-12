@@ -209,7 +209,7 @@ namespace KaihenKit.Core
         public static bool MaterialUsedOutside(Material mat, GameObject avatar)
         {
             if (mat == null) return false;
-            foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>(true))
+            foreach (var r in UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 if (r == null || (avatar != null && r.transform.IsChildOf(avatar.transform))) continue;
                 if (EditorUtility.IsPersistent(r)) continue;
