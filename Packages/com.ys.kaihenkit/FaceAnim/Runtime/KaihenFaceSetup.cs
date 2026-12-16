@@ -36,6 +36,23 @@ namespace KaihenKit.FaceAnim
             public AnimationClip clip;
             [Range(0, 1)] public float max = 1f;
             public bool off;              // この表情ではまばたきしない
+            public bool useKey;           // the blink key's value with the eyes closed is set directly (key), not from max
+            [Range(0, 100)] public float key = 100f;
+        }
+
+        /// <summary>The blink key's value (0-100) with the eyes closed in this expression, when it was set directly with the bar</summary>
+        public bool BlinkKey(AnimationClip clip, out float key)
+        {
+            key = 100f;
+            if (clip == null || blinkLimits == null) return false;
+            foreach (var b in blinkLimits)
+                if (b != null && b.clip == clip)
+                {
+                    if (!b.useKey) return false;
+                    key = Mathf.Clamp(b.key, 0f, 100f);
+                    return true;
+                }
+            return false;
         }
 
         public float BlinkMax(AnimationClip clip)

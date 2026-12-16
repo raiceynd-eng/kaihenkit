@@ -588,6 +588,8 @@ namespace KaihenKit.FaceAnim
                 // (src == null is the avatar's own face, which may also be saved half-closed)
                 float closed = Mathf.Max(b01, EyeClosure(ctx.avatar, src, ctx.blinkMesh, ctx.blinkShape));
                 float range = Mathf.Max(0f, cap - closed);
+                // Set with the bar: the blink key goes up to exactly that value (never below the expression's own value)
+                if (src != null && ctx.setup.BlinkOn(src) && ctx.setup.BlinkKey(src, out var key)) range = Mathf.Max(0f, key / 100f - b01);
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkBaseParam), Flat(b01));
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkRangeParam), Flat(range));
             }
