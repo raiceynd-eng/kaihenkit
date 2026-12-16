@@ -25,6 +25,9 @@ namespace KaihenKit.FaceAnim
         public const string BlinkBaseParam = "KaihenFace/BlinkBase";    // 表情が元から閉じている分（0〜1）
         public const string BlinkRangeParam = "KaihenFace/BlinkRange";  // まばたきで閉じる分（上限 − 元から閉じている分）
         public const string OneParam = "KaihenFace/One";                // いつも 1（ブレンドツリー用）
+        // Keys that open the eyes wider: the expressions set their value here (0-1), the blink layer writes the key and takes it to 0 at the closed moment
+        public const string EyeOpenParam = "KaihenFace/EyeOpen";         // + index
+        public const string BlinkCutParam = "KaihenFace/BlinkCut";      // 1 when this expression blinks (the wider-eye keys go to 0 at the closed moment)
         public static readonly string[] GestureNames = { "なし", "Fist（グー）", "Open（パー）", "Point（指さし）", "Peace（チョキ）", "RockNRoll", "Gun（銃）", "ThumbsUp（いいね）" };
         public static readonly string[] GestureShort = { "なし", "Fist", "Open", "Point", "Peace", "Rock", "Gun", "Thumbs" };
 
@@ -260,7 +263,7 @@ namespace KaihenKit.FaceAnim
         /// まばたきのシェイプキー以外（笑い目・なごみ目など）で閉じている分も、まぶたの頂点の動きから計算する。
         /// 上まぶたが下がった分に加えて、下まぶたが上がった分（下から細める笑い目）も数える
         /// </summary>
-        public static float EyeClosure(GameObject avatar, AnimationClip clip, SkinnedMeshRenderer smr, string blinkShape)
+        public static float EyeClosure(GameObject avatar, AnimationClip clip, SkinnedMeshRenderer smr, string blinkShape, ICollection<string> leaveOut = null)
         {
             if (avatar == null || smr == null || smr.sharedMesh == null || string.IsNullOrEmpty(blinkShape)) return 0f;
             var mesh = smr.sharedMesh;
@@ -284,6 +287,12 @@ namespace KaihenKit.FaceAnim
                     if (curve != null) weights[si] = curve.Evaluate(0f);
                 }
             }
+            if (leaveOut != null)
+                foreach (var n in leaveOut)
+                {
+                    int si = mesh.GetBlendShapeIndex(n);
+                    if (si >= 0) weights[si] = 0f;
+                }
 
             var sum = new Vector3[info.probe.Length];
             var frame = new Vector3[mesh.vertexCount];
@@ -327,6 +336,91 @@ namespace KaihenKit.FaceAnim
                 num += Mathf.Min(rise, len) * len;
             }
             return Mathf.Clamp01(num / info.denom);
+        }
+
+        static readonly Dictionary<(Mesh, string), List<string>> s_opening = new Dictionary<(Mesh, string), List<string>>();
+
+        /// <summary>
+        /// Keys that open the eyes wider at full weight (eye enlarge, surprised eyes...): the gap between the eyelids grows by at least
+        /// 5% of a blink. With such a key on, the blink key alone stops half-way. Keys that move the whole eye (up, down) are not counted
+        /// </summary>
+        public static List<string> OpeningShapes(SkinnedMeshRenderer smr, string blinkShape)
+        {
+            var mesh = smr != null ? smr.sharedMesh : null;
+            if (mesh == null || string.IsNullOrEmpty(blinkShape)) return new List<string>();
+            if (s_opening.TryGetValue((mesh, blinkShape), out var r)) return r;
+            r = new List<string>();
+            var info = GetBlinkInfo(mesh, blinkShape);
+            int blinkIdx = mesh.GetBlendShapeIndex(blinkShape);
+            if (info.denom > 1e-12f)
+            {
+                var frame = new Vector3[mesh.vertexCount];
+                for (int si = 0; si < mesh.blendShapeCount; si++)
+                {
+                    if (si == blinkIdx) continue;
+                    int fi = mesh.GetBlendShapeFrameCount(si) - 1;
+                    if (fi < 0) continue;
+                    mesh.GetBlendShapeFrameVertices(si, fi, frame, null, null);
+                    float num = 0f;
+                    for (int i = 0; i < info.nUpper; i++)
+                    {
+                        var d = info.d[i];
+                        float len = d.magnitude;
+                        if (len < 1e-7f) continue;
+                        var dir = d / len;
+                        float up = -Vector3.Dot(frame[info.probe[i]], dir);   // upper lid going up
+                        // Lower lid: the most-moving eyelid-like vertex around the closed position (+ = going down)
+                        float low = 0f, best = 0f;
+                        foreach (var k in info.near[i])
+                        {
+                            var m = frame[info.probe[k]];
+                            float along = Vector3.Dot(m, dir);
+                            float mag = m.magnitude;
+                            if (mag > len * 2f || Mathf.Abs(along) < mag * 0.5f) continue;
+                            if (Mathf.Abs(along) > best) { best = Mathf.Abs(along); low = along; }
+                        }
+                        num += Mathf.Clamp(up + low, -len, len) * len;
+                    }
+                    if (num / info.denom > 0.05f) r.Add(mesh.GetBlendShapeName(si));
+                }
+            }
+            s_opening[(mesh, blinkShape)] = r;
+            return r;
+        }
+
+        /// <summary>Wider-eye keys that are on in the face or used by an expression of this setup (found automatically)</summary>
+        public static List<string> FoundCutKeys(KaihenFaceSetup s, GameObject avatar, SkinnedMeshRenderer smr, string blinkShape)
+        {
+            var open = OpeningShapes(smr, blinkShape);
+            if (open.Count == 0 || avatar == null) return new List<string>();
+            var mesh = smr.sharedMesh;
+            var used = new HashSet<string>(open.Where(n => Mathf.Abs(FacePose.OriginalWeight(smr, mesh.GetBlendShapeIndex(n))) >= 0.5f));
+            string path = AnimationUtility.CalculateTransformPath(smr.transform, avatar.transform);
+            foreach (var c in AllClips(s))
+            {
+                if (c == null) continue;
+                foreach (var b in AnimationUtility.GetCurveBindings(c))
+                {
+                    if (b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                    string n = b.propertyName.Substring(11);
+                    if (used.Contains(n) || !open.Contains(n) || FacePose.Retarget(avatar, b).path != path) continue;
+                    var curve = AnimationUtility.GetEditorCurve(c, b);
+                    if (curve != null && curve.keys.Any(k => Mathf.Abs(k.value) >= 0.5f)) used.Add(n);
+                }
+            }
+            return open.Where(used.Contains).ToList();
+        }
+
+        /// <summary>Keys put to 0 at the moment a blink closes the eyes: the found wider-eye keys the user kept, plus the ones picked by hand</summary>
+        public static List<string> BlinkCutKeys(KaihenFaceSetup s, GameObject avatar, SkinnedMeshRenderer smr, string blinkShape)
+        {
+            var r = new List<string>();
+            if (s == null || !s.blinkCutOpen || smr == null || smr.sharedMesh == null) return r;
+            foreach (var n in FoundCutKeys(s, avatar, smr, blinkShape))
+                if (!s.blinkCutSkip.Contains(n)) r.Add(n);
+            foreach (var n in s.blinkCutAdd)
+                if (!string.IsNullOrEmpty(n) && n != blinkShape && smr.sharedMesh.GetBlendShapeIndex(n) >= 0 && !r.Contains(n)) r.Add(n);
+            return r;
         }
 
         /// <summary>この表情が目のシェイプキーを動かすか（まばたきの画面で、上限を合わせた方がいい表情を先に出すため）</summary>
@@ -420,6 +514,9 @@ namespace KaihenKit.FaceAnim
             public float blinkDefault;            // まばたきのシェイプキーの普段の値（0〜100）
             public SkinnedMeshRenderer blinkMesh;
             public string blinkShape;
+            public List<string> cutNames = new List<string>();              // wider-eye keys put to 0 at the closed moment
+            public List<EditorCurveBinding> cutBindings = new List<EditorCurveBinding>();
+            public List<float> cutDefaults = new List<float>();             // their usual value (0-100)
         }
 
         /// <summary>Folder for this avatar's generated files (separate per avatar, even when names match)</summary>
@@ -478,9 +575,20 @@ namespace KaihenKit.FaceAnim
                     ctx.blinkMesh = bm;
                     ctx.blinkShape = bn;
                     s_blinkInfo.Clear();
+                    s_opening.Clear();
                     ctx.blinkBinding = EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(bm.transform, avatar.transform), typeof(SkinnedMeshRenderer), "blendShape." + bn);
                     ctx.blinkDefault = bm.GetBlendShapeWeight(bm.sharedMesh.GetBlendShapeIndex(bn));
                     ctx.keys.Remove(ctx.blinkBinding);
+                    // Wider-eye keys: only the blink layer writes them, like the blink key
+                    string mpath = AnimationUtility.CalculateTransformPath(bm.transform, avatar.transform);
+                    foreach (var n in BlinkCutKeys(setup, avatar, bm, bn))
+                    {
+                        var cb = EditorCurveBinding.FloatCurve(mpath, typeof(SkinnedMeshRenderer), "blendShape." + n);
+                        ctx.cutNames.Add(n);
+                        ctx.cutBindings.Add(cb);
+                        ctx.cutDefaults.Add(bm.GetBlendShapeWeight(bm.sharedMesh.GetBlendShapeIndex(n)));
+                        ctx.keys.Remove(cb);
+                    }
                 }
             }
             setup.generatedBlink = ctx.blink;
@@ -505,6 +613,12 @@ namespace KaihenKit.FaceAnim
                 c0.AddParameter(new AnimatorControllerParameter { name = OneParam, type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
                 c0.AddParameter(new AnimatorControllerParameter { name = BlinkBaseParam, type = AnimatorControllerParameterType.Float, defaultFloat = ctx.blinkDefault / 100f });
                 c0.AddParameter(new AnimatorControllerParameter { name = BlinkRangeParam, type = AnimatorControllerParameterType.Float, defaultFloat = 1f - ctx.blinkDefault / 100f });
+                if (ctx.cutBindings.Count > 0)
+                {
+                    c0.AddParameter(new AnimatorControllerParameter { name = BlinkCutParam, type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
+                    for (int i = 0; i < ctx.cutBindings.Count; i++)
+                        c0.AddParameter(new AnimatorControllerParameter { name = EyeOpenParam + i, type = AnimatorControllerParameterType.Float, defaultFloat = ctx.cutDefaults[i] / 100f });
+                }
             }
 
             BuildLayer(ctx);
@@ -559,7 +673,7 @@ namespace KaihenKit.FaceAnim
                 foreach (var sb in AnimationUtility.GetCurveBindings(src))
                 {
                     var b = FacePose.Retarget(ctx.avatar, sb); // keys aimed at another avatar's face path go to this face mesh
-                    if (ctx.blink && b == ctx.blinkBinding) continue; // まばたきのキーは、まばたきのレイヤーへ
+                    if (ctx.blink && (b == ctx.blinkBinding || ctx.cutBindings.Contains(b))) continue; // まばたきのキーは、まばたきのレイヤーへ
                     AnimationUtility.SetEditorCurve(clip, b, AnimationUtility.GetEditorCurve(src, sb));
                     have.Add(b);
                 }
@@ -586,12 +700,28 @@ namespace KaihenKit.FaceAnim
                 float cap = src != null ? ctx.setup.BlinkMax(src) : 1f;
                 // 元から閉じている分（まばたきのキー以外で閉じている分も含む）を引いた残りだけ、まばたきで閉じる
                 // (src == null is the avatar's own face, which may also be saved half-closed)
-                float closed = Mathf.Max(b01, EyeClosure(ctx.avatar, src, ctx.blinkMesh, ctx.blinkShape));
+                // (the wider-eye keys are left out: they are 0 when the blink closes the eyes)
+                float closed = Mathf.Max(b01, EyeClosure(ctx.avatar, src, ctx.blinkMesh, ctx.blinkShape, ctx.cutNames));
                 float range = Mathf.Max(0f, cap - closed);
                 // Set with the bar: the blink key goes up to exactly that value (never below the expression's own value)
                 if (src != null && ctx.setup.BlinkOn(src) && ctx.setup.BlinkKey(src, out var key)) range = Mathf.Max(0f, key / 100f - b01);
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkBaseParam), Flat(b01));
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkRangeParam), Flat(range));
+                if (ctx.cutBindings.Count > 0)
+                {
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), BlinkCutParam), Flat(range > 0.005f ? 1f : 0f));
+                    for (int i = 0; i < ctx.cutBindings.Count; i++)
+                    {
+                        float ev = ctx.cutDefaults[i];
+                        if (src != null)
+                        {
+                            var esrc = AnimationUtility.GetCurveBindings(src).FirstOrDefault(x => FacePose.Retarget(ctx.avatar, x) == ctx.cutBindings[i]);
+                            var ec = esrc.type != null ? AnimationUtility.GetEditorCurve(src, esrc) : null;
+                            if (ec != null) ev = ec.Evaluate(0f);
+                        }
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), EyeOpenParam + i), Flat(ev / 100f));
+                    }
+                }
             }
             return SaveClip(ctx, clip, name);
         }
@@ -816,22 +946,29 @@ namespace KaihenKit.FaceAnim
         static void BuildBlinkLayer(Ctx ctx)
         {
             var b = ctx.blinkBinding;
-            AnimationClip Make(string name, AnimationCurve curve)
+            // Every clip of the blink trees writes the blink key and every wider-eye key (0 where it does not move it),
+            // so the trees add up the same way whatever Unity does with keys a child does not have
+            AnimationClip Make(string name, AnimationCurve curve, int cut = -1, AnimationCurve cutCurve = null)
             {
                 var c = new AnimationClip { name = name };
-                AnimationUtility.SetEditorCurve(c, b, curve);
+                float len = curve.keys[curve.length - 1].time;
+                AnimationUtility.SetEditorCurve(c, b, cut < 0 ? curve : Flat(0f, len));
+                for (int i = 0; i < ctx.cutBindings.Count; i++)
+                    AnimationUtility.SetEditorCurve(c, ctx.cutBindings[i], i == cut ? cutCurve : Flat(0f, len));
                 return SaveClip(ctx, c, name);
             }
-            // Every clip inside one blend tree has the same length. Unity averages the children's lengths by weight,
-            // so mixing lengths would make the blink faster and the waits shorter depending on the expression
+            // A Direct tree plays for (sum of weight x length) of its children, and every child follows the tree's normalized time.
+            // So only the children weighted by One have the real length (1 s wait, 0.2 s blink); the others are made very short
+            // (their curves squeezed to fit), or the waits and the blink would get slower as the expression's values grow
             const float BlinkLen = 0.2f;
+            const float Tiny = 0.001f;
+            AnimationCurve Squeeze(params (float t, float v)[] keys) =>
+                new AnimationCurve(keys.Select(k => new Keyframe(k.t / BlinkLen * Tiny, k.v)).ToArray());
             var zeroLong = Make("_Blink_Open1s", Flat(0f, 1f));            // 待つ間（1秒の長さ）
-            var closedLong = Make("_Blink_Closed1s", Flat(100f, 1f));
+            var closedLong = Make("_Blink_Closed1s", Flat(100f, Tiny));
             var zeroShort = Make("_Blink_Open", Flat(0f, BlinkLen));
-            var closed = Make("_Blink_Closed", Flat(100f, BlinkLen));
-            var blinkCurve = new AnimationCurve(
-                new Keyframe(0f, 0f), new Keyframe(0.06f, 100f), new Keyframe(0.1f, 100f), new Keyframe(BlinkLen, 0f));
-            var blinkAnim = Make("_Blink_Anim", blinkCurve);
+            var closed = Make("_Blink_Closed", Flat(100f, Tiny));
+            var blinkAnim = Make("_Blink_Anim", Squeeze((0f, 0f), (0.06f, 100f), (0.1f, 100f), (BlinkLen, 0f)));
 
             BlendTree Direct(string name, params (Motion m, string p)[] children)
             {
@@ -840,8 +977,24 @@ namespace KaihenKit.FaceAnim
                 bt.children = children.Select(x => new ChildMotion { motion = x.m, directBlendParameter = x.p, timeScale = 1f }).ToArray();
                 return bt;
             }
-            var openTree = Direct("Blink Open", (zeroLong, OneParam), (closedLong, BlinkBaseParam));
-            var blinkTree = Direct("Blink", (zeroShort, OneParam), (closed, BlinkBaseParam), (blinkAnim, BlinkRangeParam));
+            var openList = new List<(Motion, string)> { (zeroLong, OneParam), (closedLong, BlinkBaseParam) };
+            var blinkList = new List<(Motion, string)> { (zeroShort, OneParam), (closed, BlinkBaseParam), (blinkAnim, BlinkRangeParam) };
+            // Wider-eye keys: the expression's value (100 x EyeOpen), taken down to 0 at the closed moment when the expression blinks
+            if (ctx.cutBindings.Count > 0)
+            {
+                var dips = new List<(Motion, string)>();
+                var dip = Squeeze((0f, 0f), (0.06f, -100f), (0.1f, -100f), (BlinkLen, 0f));
+                for (int i = 0; i < ctx.cutBindings.Count; i++)
+                {
+                    string p = EyeOpenParam + i;
+                    openList.Add((Make("_Blink_Wide" + i + "_1s", Flat(0f, Tiny), i, Flat(100f, Tiny)), p));
+                    blinkList.Add((Make("_Blink_Wide" + i, Flat(0f, Tiny), i, Flat(100f, Tiny)), p));
+                    dips.Add((Make("_Blink_Wide" + i + "_Dip", Flat(0f, Tiny), i, dip), p));
+                }
+                blinkList.Add((Direct("Blink Wide Cut", dips.ToArray()), BlinkCutParam));
+            }
+            var openTree = Direct("Blink Open", openList.ToArray());
+            var blinkTree = Direct("Blink", blinkList.ToArray());
 
             var sm = new AnimatorStateMachine { name = "Kaihen Blink", hideFlags = HideFlags.HideInHierarchy };
             AssetDatabase.AddObjectToAsset(sm, ctx.ctrl);

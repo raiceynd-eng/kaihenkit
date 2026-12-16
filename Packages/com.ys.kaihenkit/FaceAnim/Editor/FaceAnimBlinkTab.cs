@@ -26,12 +26,26 @@ namespace KaihenKit.FaceAnim
         static readonly Color ThumbBg = new Color(0.16f, 0.16f, 0.19f, 1f);
 
         readonly Dictionary<AnimationClip, float> _closure = new Dictionary<AnimationClip, float>();
+        // Wider-eye keys put to 0 at the closed moment (the same list the upload uses)
+        List<string> _cut = new List<string>();
+        string _cutSig;
+
+        void UpdateCut(SkinnedMeshRenderer mesh, string shape)
+        {
+            var cut = FaceAnimBuilder.BlinkCutKeys(_setup, _avatar, mesh, shape);
+            string sig = string.Join("|", cut);
+            if (sig == _cutSig) return;
+            _cutSig = sig;
+            _cut = cut;
+            ClearBlinkThumbs();
+            RefreshBlinkPreview();
+        }
 
         /// <summary>この表情で元から閉じている分（0〜1。まばたきのキー以外で閉じている分も含む）</summary>
         float Closed(AnimationClip clip, SkinnedMeshRenderer mesh, string shape)
         {
             if (!_closure.TryGetValue(clip, out var c))
-                _closure[clip] = c = FaceAnimBuilder.EyeClosure(_avatar, clip, mesh, shape);
+                _closure[clip] = c = FaceAnimBuilder.EyeClosure(_avatar, clip, mesh, shape, _cut);
             return Mathf.Max(BaseClosed(clip, mesh, shape), c);
         }
 
@@ -146,6 +160,9 @@ namespace KaihenKit.FaceAnim
                     EditorStyles.wordWrappedMiniLabel);
             }
 
+            UpdateCut(mesh, shape);
+            DrawCutKeys(s, mesh, shape);
+
             // ── 表情ごとの上限 ──
             var uses = ClipUses(s);
             var clips = uses.Keys.ToList();
@@ -160,7 +177,7 @@ namespace KaihenKit.FaceAnim
             GUILayout.Space(4);
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label("② 表情ごとに、まばたきで閉じる量を決める", EditorStyles.boldLabel);
+                GUILayout.Label("③ 表情ごとに、まばたきで閉じる量を決める", EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
                 using (new EditorGUI.DisabledScope(!BlinkChangedSinceOpen(s)))
                     if (GUILayout.Button(new GUIContent("開いたときに戻す", "この画面を開いてから変えたまばたきの設定を、全部開いたときの状態に戻します"), EditorStyles.miniButton, GUILayout.Width(110)) &&
@@ -269,6 +286,82 @@ namespace KaihenKit.FaceAnim
             }
         }
 
+        /// <summary>Keys that open the eyes wider (eye enlarge...): they go to 0 at the closed moment, so the blink closes all the way</summary>
+        void DrawCutKeys(KaihenFaceSetup s, SkinnedMeshRenderer mesh, string shape)
+        {
+            var found = FaceAnimBuilder.FoundCutKeys(s, _avatar, mesh, shape);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                GUILayout.Label("② まばたきで閉じる瞬間だけ 0 にするキー（目を大きくするキーなど）", EditorStyles.boldLabel);
+                GUILayout.Label("目を大きくするキーなどが入っていると、まばたきしても閉じきらずに半目になります。" +
+                                "ここのキーは、目を閉じる瞬間だけ 0 にします（ふだんの顔は変わりません）。", EditorStyles.wordWrappedMiniLabel);
+                EditorGUI.BeginChangeCheck();
+                bool use = EditorGUILayout.ToggleLeft("使う（おすすめ）", s.blinkCutOpen);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(s, "まばたき");
+                    s.blinkCutOpen = use;
+                    EditorUtility.SetDirty(s);
+                }
+                if (!s.blinkCutOpen) return;
+
+                foreach (var n in found)
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        GUILayout.Space(16);
+                        bool on = !s.blinkCutSkip.Contains(n);
+                        EditorGUI.BeginChangeCheck();
+                        on = EditorGUILayout.ToggleLeft(n, on, GUILayout.MinWidth(120));
+                        if (EditorGUI.EndChangeCheck())
+                        {
+                            Undo.RecordObject(s, "まばたき");
+                            if (on) s.blinkCutSkip.Remove(n);
+                            else
+                            {
+                                if (!s.blinkCutSkip.Contains(n)) s.blinkCutSkip.Add(n);
+                                s.blinkCutAdd.Remove(n);
+                            }
+                            EditorUtility.SetDirty(s);
+                        }
+                        float w = FacePose.OriginalWeight(mesh, mesh.sharedMesh.GetBlendShapeIndex(n));
+                        GUILayout.Label(Mathf.Abs(w) >= 0.5f ? $"自動で見つけた（いつもの顔で {w:0}）" : "自動で見つけた（表情で使っている）", EditorStyles.miniLabel);
+                        GUILayout.FlexibleSpace();
+                    }
+                string remove = null;
+                foreach (var n in s.blinkCutAdd)
+                {
+                    if (string.IsNullOrEmpty(n) || found.Contains(n) || mesh.sharedMesh.GetBlendShapeIndex(n) < 0) continue;
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        GUILayout.Space(16);
+                        GUILayout.Label("✔ " + n, GUILayout.MinWidth(120));
+                        GUILayout.Label("手で足した", EditorStyles.miniLabel);
+                        GUILayout.FlexibleSpace();
+                        if (GUILayout.Button(new GUIContent("×", "外す"), EditorStyles.miniButton, GUILayout.Width(22))) remove = n;
+                    }
+                }
+                if (remove != null)
+                {
+                    Undo.RecordObject(s, "まばたき");
+                    s.blinkCutAdd.Remove(remove);
+                    EditorUtility.SetDirty(s);
+                }
+                if (found.Count == 0 && !s.blinkCutAdd.Any(n => !string.IsNullOrEmpty(n)))
+                    GUILayout.Label("目を大きくするキーは見つかりませんでした。それでも半目になるときは、下で目を大きくしているキーを選んでください。", EditorStyles.wordWrappedMiniLabel);
+
+                var cand = Enumerable.Range(0, mesh.sharedMesh.blendShapeCount).Select(mesh.sharedMesh.GetBlendShapeName)
+                    .Where(n => n != shape && !found.Contains(n) && !s.blinkCutAdd.Contains(n)).ToList();
+                int pick = EditorGUILayout.Popup("＋ キーを足す", 0, new[] { "（選ぶ）" }.Concat(cand).ToArray());
+                if (pick > 0)
+                {
+                    Undo.RecordObject(s, "まばたき");
+                    s.blinkCutAdd.Add(cand[pick - 1]);
+                    s.blinkCutSkip.Remove(cand[pick - 1]);
+                    EditorUtility.SetDirty(s);
+                }
+            }
+        }
+
         static bool IsAutoBlink(KaihenFaceSetup s, AnimationClip clip)
         {
             var e = s.blinkLimits.FirstOrDefault(x => x != null && x.clip == clip);
@@ -365,8 +458,12 @@ namespace KaihenKit.FaceAnim
 
         List<(SkinnedMeshRenderer, string, float)> ClosedExtra(AnimationClip clip, SkinnedMeshRenderer mesh, string shape)
         {
-            // the same as what the upload makes
-            return new List<(SkinnedMeshRenderer, string, float)> { (mesh, shape, KeyAt(clip, mesh, shape)) };
+            // the same as what the upload makes: the blink key, and the wider-eye keys at 0 when the expression blinks
+            float key = KeyAt(clip, mesh, shape);
+            var r = new List<(SkinnedMeshRenderer, string, float)> { (mesh, shape, key) };
+            if (key > BaseClosed(clip, mesh, shape) * 100f + 0.5f)
+                foreach (var n in _cut) r.Add((mesh, n, 0f));
+            return r;
         }
 
         void PreviewBlink(AnimationClip clip)

@@ -132,6 +132,9 @@ namespace KaihenKit.FaceAnim
         public string blinkShape = "";    // まばたきのシェイプキー（空なら自動）
         public bool mmdOff = true;        // MMD ワールドでは、表情とまばたきのレイヤーを止める（ダンスの表情を優先）
         public List<BlinkLimit> blinkLimits = new List<BlinkLimit>();
+        public bool blinkCutOpen = true;  // keys that open the eyes wider (eye enlarge...) go to 0 while a blink closes the eyes
+        public List<string> blinkCutAdd = new List<string>();   // such keys picked by hand
+        public List<string> blinkCutSkip = new List<string>();  // found ones the user turned off
         public bool stopMouth = true;     // 口を動かす表情では、口パク（リップシンク）を止める
         public List<LipSetting> lipSettings = new List<LipSetting>(); // 表情ごとに口パクする / しないを決めた物
         public int writeDefaults;         // 0: 自動 1: ON 2: OFF
