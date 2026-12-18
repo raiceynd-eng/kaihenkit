@@ -313,9 +313,6 @@ namespace KaihenKit.Body
             return list;
         }
 
-        /// <summary>衣装の、同じ名前の骨（MA Merge Armature の prefix/suffix を考える）</summary>
-        List<Transform> Counterparts(Transform avatarBone) => BodyFollow.Counterparts(_avatar, avatarBone);
-
         void RecordTransform(KaihenBodyShape s, Transform t)
         {
             if (t == null || s.transforms.Any(o => o.t == t)) return;
@@ -334,30 +331,19 @@ namespace KaihenKit.Body
         {
             var s = Shape(false);
             if (s == null || _anim == null) return;
-            // 頭の下の髪・アクセは、頭の大きさに合わせる（衣装の骨は下の syncOutfits で合わせる）
-            var follow = BodyFollow.Begin(_avatar, null);
-            BodyFollow.Suppressed(() => ApplyShapeCore(s, original));
+            // 体の骨だけを当て直し、着せた服・髪は、くっつく先の体の骨に合わせて付いてこさせる。
+            // 太さ（Scale Adjuster）は、アップロード時に服の骨が体の骨へ合体してから効くので、服には付けない
+            var follow = BodyFollow.BeginShape(_avatar, s);
+            BodyFollow.Suppressed(() => ApplyShapeCore(s, original, follow));
             BodyFollow.Ignore(s.transforms.Select(o => o.t));
-            BodyFollow.End(follow, false);
+            BodyFollow.EndShape(follow, s);
             SceneView.RepaintAll();
         }
 
-        void ApplyShapeCore(KaihenBodyShape s, bool original)
+        void ApplyShapeCore(KaihenBodyShape s, bool original, BodyFollow.Capture follow)
         {
             Undo.RecordObject(s, "かんたん体型");
             var changes = BuildChanges(s, original);
-
-            // 衣装の骨にも同じ変更
-            if (s.syncOutfits && !original)
-            {
-                var extra = new List<Change>();
-                // 太さ（Scale Adjuster）は、アップロード時に衣装の骨が体の骨へ合体してから効くので、衣装側には付けない
-                // （両方に付けると二重にかかる）。位置・大きさは合体前にそろっている必要があるので、衣装側にも当てる
-                foreach (var c in changes.Where(c => c.op != Op.Adjust))
-                    foreach (var o in Counterparts(c.t))
-                        extra.Add(new Change { t = o, op = c.op, v = c.v });
-                changes.AddRange(extra);
-            }
 
             // 元の状態を記録（はじめて触る物だけ）
             foreach (var c in changes)
@@ -365,15 +351,15 @@ namespace KaihenKit.Body
                 else RecordTransform(s, c.t);
             var hips = _anim.GetBoneTransform(HB.Hips);
             RecordTransform(s, hips);
-            foreach (var o in Counterparts(hips)) RecordTransform(s, o);
 
-            // 1) 全部元に戻す
-            foreach (var o in s.transforms.Where(o => o.t != null))
+            // 1) 全部元に戻す（前の版で記録した服の骨は、付いてこさせる方で合わせるので戻さない）
+            foreach (var o in s.transforms.Where(o => o.t != null && (follow == null || !follow.Handles(o.t))))
             {
                 Undo.RecordObject(o.t, "かんたん体型");
                 o.t.localPosition = o.pos;
                 o.t.localScale = o.scale;
             }
+            BodyFollow.OriginalBody(follow);
             var adjMul = new Dictionary<Transform, Vector3>();
             foreach (var o in s.adjusters.Where(o => o.t != null)) adjMul[o.t] = Vector3.one;
 
@@ -409,10 +395,7 @@ namespace KaihenKit.Body
                 float dy = s.baseFloorY - FloorY();
                 if (Mathf.Abs(dy) > 1e-5f)
                 {
-                    var w = _avatar.transform.TransformVector(new Vector3(0, dy, 0));
-                    hips.position += w;
-                    if (s.syncOutfits)
-                        foreach (var o in Counterparts(hips)) o.position += w;
+                    hips.position += _avatar.transform.TransformVector(new Vector3(0, dy, 0));
                 }
             }
 
@@ -451,11 +434,10 @@ namespace KaihenKit.Body
         {
             var s = Shape(false);
             var moved = targets.Where(t => t != null).Distinct().ToList();
-            // 体の骨を動かしたら、MA で着せた服・髪の骨と、頭の下の髪・アクセも合わせる（それらの記録も直す）
-            var ts = moved.Concat(BodyFollow.Followers(_avatar, moved)).Distinct().ToList();
-            var before = ts.ToDictionary(t => t, t => (pos: t.localPosition, scale: t.localScale, adj: ScaleOf(t)));
+            var before = moved.ToDictionary(t => t, t => (pos: t.localPosition, scale: t.localScale, adj: ScaleOf(t)));
             BeginShapeUndo(undoName);
             if (s != null) Undo.RecordObject(s, undoName);
+            // 体の骨を動かしたら、着せた服・髪と、頭の下の髪・アクセも付いてこさせる
             var follow = BodyFollow.Begin(_avatar, moved);
             BodyFollow.Suppressed(edit);
             BodyFollow.Ignore(moved);
@@ -463,7 +445,7 @@ namespace KaihenKit.Body
             if (s != null)
             {
                 bool changed = false;
-                foreach (var t in ts)
+                foreach (var t in moved)
                 {
                     if (t == null) continue;
                     var b = before[t];
@@ -497,7 +479,7 @@ namespace KaihenKit.Body
             foreach (var c in BuildChanges(s, false))
             {
                 if (c.op != Op.MulPos) continue;
-                if (c.t == t || (s.syncOutfits && Counterparts(c.t).Contains(t))) m = Vector3.Scale(m, c.v);
+                if (c.t == t) m = Vector3.Scale(m, c.v);
             }
             return m;
         }
@@ -602,7 +584,7 @@ namespace KaihenKit.Body
                 EditorGUI.BeginChangeCheck();
                 floor = EditorGUILayout.ToggleLeft(new GUIContent("足を床に合わせる", "脚の長さや全体の大きさを変えても、足が床から浮いたり沈んだりしないようにします"), floor);
                 view = EditorGUILayout.ToggleLeft(new GUIContent("ビューポイントを目に合わせる", "目の高さが変わったら、VRChat の視点の位置も合わせます"), view);
-                sync = EditorGUILayout.ToggleLeft(new GUIContent("着せている衣装にも同じ変更をする", "MA Merge Armature の衣装の骨にも、長さ・頭・手足の変更を当てて、服が体に合うようにします（太さの変更はアップロード時に服にも効きます）"), sync);
+                sync = EditorGUILayout.ToggleLeft(new GUIContent("着せている衣装にも同じ変更をする", "MA で着せた服・髪や Bone Proxy で付けた物も、くっつく先の体の骨に合わせて動かし、服が体に合うようにします（太さの変更はアップロード時に服にも効きます）"), sync);
                 if (EditorGUI.EndChangeCheck())
                 {
                     var sh2 = Shape(true);
@@ -649,7 +631,7 @@ namespace KaihenKit.Body
             {
                 GUILayout.Label("髪・服を体に付いてこさせる", EditorStyles.boldLabel);
                 bool on = EditorGUILayout.ToggleLeft(new GUIContent("Armature・Neck・Head などの骨を手で動かしても、髪や服を合わせる",
-                    "Inspector やシーンで骨の位置・大きさ・向きを変えたとき、MA Merge Armature で着せた服・髪の骨も同じだけ動かします。Ctrl+Z で一緒に戻ります"), BodyFollow.On);
+                    "Inspector やシーンで骨の位置・大きさ・向きを変えたとき、MA で着せた服・髪、Bone Proxy や頭の下に付けた物も、くっつく先の体の骨に合わせて動かします。Ctrl+Z で一緒に戻ります"), BodyFollow.On);
                 if (on != BodyFollow.On) BodyFollow.On = on;
                 using (new EditorGUI.DisabledScope(!on))
                 {
@@ -658,10 +640,74 @@ namespace KaihenKit.Body
                     if (m != (int)BodyFollow.Mode) BodyFollow.Mode = (BodyFollow.HairMode)m;
                 }
                 GUILayout.Label(
-                    "・MA で着せた服・髪は、Unity の画面では体の骨に付いてこないので、同じだけ動かします\n" +
-                    "・頭の下に置いた髪・アクセは、首や頭を縦だけ・横だけ縮めても、つぶれずに頭の大きさに合わせます（目のあたりを中心に）\n" +
+                    "・Armature・Neck・Head などを全部合わせた、くっつく先の骨の最終的な位置・大きさに合わせます。髪の骨組みが体と違っても（Neck がない・Head に直接付くなど）合います\n" +
+                    "・髪は縦横同じ割合で大きさを変えるので、形はくずれません。頭を縦だけ・横だけ伸ばすと、髪の端が少し頭にめり込むことがあります。そのときはシェイプキーなどで直してください\n" +
                     "・いま付けている髪の位置・大きさを「合っている」として、そこから合わせ続けます",
                     EditorStyles.wordWrappedMiniLabel);
+                DrawFollowList();
+            }
+        }
+
+        bool _followListOpen;
+        List<BodyFollow.Unit> _followUnits;
+        GameObject _followUnitsFor;
+        double _followUnitsAt;
+
+        /// <summary>見つけた髪・服と、それぞれがくっつく体の骨</summary>
+        void DrawFollowList()
+        {
+            if (_avatar == null) return;
+            double now = EditorApplication.timeSinceStartup;
+            if (_followUnits == null || _followUnitsFor != _avatar || now - _followUnitsAt > 2)
+            {
+                try { _followUnits = BodyFollow.Describe(_avatar); }
+                catch (Exception ex) { _followUnits = new List<BodyFollow.Unit>(); Debug.LogWarning("[改変キット] 髪・服をさがすところでエラー: " + ex.Message); }
+                _followUnitsFor = _avatar;
+                _followUnitsAt = now;
+            }
+            int warn = _followUnits.Count(u => !string.IsNullOrEmpty(u.warn));
+            _followListOpen = EditorGUILayout.Foldout(_followListOpen,
+                "見つけた髪・服（" + _followUnits.Count + " 個" + (warn > 0 ? "・注意 " + warn : "") + "）と、くっつく先の骨", true);
+            if (!_followListOpen) return;
+            if (_followUnits.Count == 0)
+            {
+                GUILayout.Label("MA で着せた服・髪、Bone Proxy、頭の下に付けた物は見つかりませんでした。", EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
+            var tag = new GUIStyle(EditorStyles.miniBoldLabel) { richText = true };
+            foreach (var u in _followUnits)
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        string color = u.hair ? "#c06000" : u.exact ? "#707070" : "#2060c0";
+                        GUILayout.Label("<color=" + color + ">" + (u.hair ? "髪・頭の物" : "服など") + "</color>", tag, GUILayout.Width(64));
+                        GUILayout.Label(u.KindLabel, EditorStyles.miniLabel, GUILayout.Width(72));
+                        if (GUILayout.Button(new GUIContent(u.root != null ? u.name : "（なし）", "クリックでヒエラルキーで選びます"), EditorStyles.linkLabel) && u.root != null)
+                        {
+                            Selection.activeTransform = u.root;
+                            EditorGUIUtility.PingObject(u.root);
+                        }
+                        GUILayout.FlexibleSpace();
+                    }
+                    GUILayout.Label("くっつく先：" + (string.IsNullOrEmpty(u.glue) ? "－" : u.glue) + "　／　合わせ方：" + FollowHow(u), EditorStyles.wordWrappedMiniLabel);
+                    if (!string.IsNullOrEmpty(u.note)) GUILayout.Label("・" + u.note, EditorStyles.wordWrappedMiniLabel);
+                    if (!string.IsNullOrEmpty(u.warn)) EditorGUILayout.HelpBox(u.warn, MessageType.Warning);
+                }
+            }
+        }
+
+        static string FollowHow(BodyFollow.Unit u)
+        {
+            if (u.exact) return "MA が体とぴったり合わせる";
+            if (!u.hair) return "体と同じだけ動き、伸び縮みする";
+            if (!BodyFollow.On) return "頭と同じだけ伸び縮み（付いてこさせる設定がオフ）";
+            switch (BodyFollow.Mode)
+            {
+                case BodyFollow.HairMode.KeepShape: return "形を保ったまま、頭の大きさに合わせる";
+                case BodyFollow.HairMode.KeepSize: return "大きさを変えずに、頭に付いてくる";
+                default: return "頭と同じだけ伸び縮み";
             }
         }
 

@@ -42,6 +42,9 @@ namespace KaihenKit.Body
         public bool viewFix = true;       // 目の高さが変わったら、ビューポイントも合わせる
         public bool syncOutfits = true;   // 着せている衣装の骨にも同じ変更をする
 
+        public List<Transform> followFitted = new List<Transform>();   // 体型に合わせ済みの衣装・髪（MA Merge Armature / Bone Proxy）
+        public int followVer;             // 1: followFitted を使う版
+
         public bool hasBase;
         public float baseFloorY;          // 変える前の足の一番下（アバターのローカル Y）
         public Vector3 baseEyeLocal;      // 変える前の目の位置（アバターのローカル）
