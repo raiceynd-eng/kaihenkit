@@ -431,6 +431,8 @@ namespace KaihenKit.Body
                     ManualEdit(new[] { t }, () => PrefabUtility.RevertObjectOverride(t, InteractionMode.UserAction), "位置調整");
                 }
             }
+            GUILayout.Space(6);
+            DrawFollowOptions();
             EditorGUILayout.HelpBox("髪を動かすと、髪がアバターの「バウンズ（表示範囲の箱）」からはみ出して、角度によって消えることがあります。\n" +
                                     "その場合は Tools > 改変キット > バウンズ・明るさ統一 で直せます。", MessageType.None);
         }
